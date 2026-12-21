@@ -69,7 +69,7 @@ function Overview(props: EditorProps) {
 type Props = { projects: Summary[]; archived: Summary[]; project: SavedProject | null; step: number };
 
 export default function Glork({ projects: listed, archived: hidden, project, step }: Props) {
-    const { p, saved, entry, entries, update, edit, discard, forget } = useProject(project);
+    const { p, saved, entry, entries, update, edit, discard, setDeletion } = useProject(project);
     const id = project?.id;
     const projects = [...listed, ...hidden].map((item) => {
         const latest = entries[item.id]?.saved;
@@ -77,9 +77,15 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
     });
     const active = projects.filter((item) => !item.archived);
     const archived = projects.filter((item) => item.archived);
+    const displayTitle = (item: Summary) => item.title.trim().replace(/\s+/g, ' ');
+    const byTitle = Object.groupBy(projects, displayTitle);
+    function projectLabel(item: Summary) {
+        const title = displayTitle(item);
+        return byTitle[title]!.length > 1 ? `${title} (#${item.id})` : title;
+    }
     const create = useHttp<{ title: string }, SavedProject>({ title: '' });
     const deletion = useHttp<{ version: number }>({ version: 0 });
-    const [deleteError, setDeleteError] = useState<{ version: number; status: number }>();
+    const deleteError = typeof entry.deletion === 'object' ? entry.deletion : undefined;
     const [refreshing, setRefreshing] = useState(false);
     const [failedVersion, setFailedVersion] = useState<number>();
     const refreshFailed = failedVersion !== undefined && failedVersion === saved?.version && !entry.pending;
@@ -127,7 +133,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
     }
     async function remove() {
         if (!saved) return;
-        setDeleteError(undefined);
+        setDeletion('pending');
         deletion.transform(() => ({ version: saved.version }));
         let status = 0;
         try {
@@ -136,11 +142,24 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                     status = response.status;
                 },
             });
-            forget();
-            router.visit('/', { replace: true });
+            setDeletion('deleted');
+            if (location.pathname === `/projects/${saved.id}/settings`) router.visit('/', { replace: true });
         } catch {
-            setDeleteError({ version: saved.version, status });
+            setDeletion({ version: saved.version, status });
         }
+    }
+    if (entry.deletion === 'pending' || entry.deletion === 'deleted') {
+        return (
+            <main className="glork items-center justify-center gap-4">
+                <h1>{saved?.title}</h1>
+                <p role="status">{entry.deletion === 'pending' ? 'Deleting…' : 'Project deleted.'}</p>
+                {entry.deletion === 'deleted' && (
+                    <Link className="link" href="/">
+                        Return to Projects
+                    </Link>
+                )}
+            </main>
+        );
     }
     const character = p?.characters.find((c) => c.id === person) ?? p?.characters[0];
     const current = p?.scenes.find((s) => s.id === scene) ?? p?.scenes[0];
@@ -178,14 +197,14 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                     >
                         {active.map((item) => (
                             <option key={item.id} value={item.id}>
-                                {item.title}
+                                {projectLabel(item)}
                             </option>
                         ))}
                         {archived.length > 0 && (
                             <optgroup label="Archived">
                                 {archived.map((item) => (
                                     <option key={item.id} value={item.id}>
-                                        {item.title}
+                                        {projectLabel(item)}
                                     </option>
                                 ))}
                             </optgroup>
@@ -198,27 +217,30 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                 >
                     {p &&
                         deleteStatus === undefined &&
-                        (deletion.processing
-                            ? 'Deleting…'
-                            : entry.error
-                              ? 'Project changes not saved'
-                              : entry.saving
-                                ? 'Saving project…'
-                                : entry.pending
-                                  ? 'Unsaved project changes'
-                                  : refreshing
-                                    ? 'Refreshing project…'
-                                    : refreshFailed
-                                      ? 'Using last confirmed version'
-                                      : 'Project details and progress saved')}
+                        (entry.error
+                            ? 'Save not confirmed'
+                            : entry.saving
+                              ? 'Saving project…'
+                              : entry.pending
+                                ? 'Unsaved project changes'
+                                : refreshing
+                                  ? 'Refreshing project…'
+                                  : refreshFailed
+                                    ? 'Using last confirmed version'
+                                    : 'Project details and progress saved')}
                 </span>
                 <CreateButton
                     title="New project"
                     label="Working title"
                     create={async (title, creationId) => {
                         create.transform(() => ({ title, creation_id: creationId }));
-                        const created = await create.post('/projects');
-                        if (!created) throw new Error('Invalid project title');
+                        let message = 'Enter a valid working title.';
+                        const created = await create.post('/projects', {
+                            onError: (errors) => {
+                                message = String(errors.title ?? message);
+                            },
+                        });
+                        if (!created) return message;
                         router.visit(`/projects/${created.id}`);
                     }}
                 />
@@ -241,7 +263,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
             )}
             {entry.error && (
                 <div className="row bg-red-50 px-4 py-2 text-red-900" role="alert">
-                    Save failed. {entry.error}
+                    {entry.error}
                     <button className="link" onClick={() => edit({})}>
                         Retry
                     </button>
@@ -249,7 +271,6 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                         className="danger"
                         onClick={() => {
                             if (window.confirm('Discard unsaved project details and progress?')) {
-                                setDeleteError(undefined);
                                 discard();
                                 refreshProject();
                             }
@@ -382,7 +403,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                 {step === -1 && (
                                     <fieldset
                                         className="paper grid gap-4"
-                                        disabled={deletion.processing || deleteStatus === 404 || entry.missing}
+                                        disabled={deleteStatus === 404 || entry.missing}
                                     >
                                         <label>
                                             Working title
@@ -473,7 +494,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                     className="flex-1 font-serif text-xl text-teal-950 hover:underline"
                                     href={`/projects/${item.id}`}
                                 >
-                                    {item.title}
+                                    {projectLabel(item)}
                                 </Link>
                                 {entries[item.id]?.pending && <span className="text-amber-800">Unsaved changes</span>}
                                 <Link className="link" href={`/projects/${item.id}/settings`}>

@@ -7,10 +7,10 @@ export function CreateButton({
 }: {
     title: string;
     label: string;
-    create: (name: string, id: string) => void | Promise<void>;
+    create: (name: string, id: string) => void | Promise<string | undefined>;
 }) {
     const dialog = useRef<HTMLDialogElement>(null);
-    const creationId = useRef<string | null>(null);
+    const [retryId, setRetryId] = useState<string>();
     const [value, setValue] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -18,12 +18,24 @@ export function CreateButton({
         if (!value.trim() || busy) return;
         setBusy(true);
         setError('');
+        let id = retryId;
         try {
-            creationId.current ??= crypto.randomUUID();
-            await create(value.trim(), creationId.current);
+            id ??= crypto.randomUUID();
+            const validationError = await create(value.trim(), id);
+            if (validationError) {
+                setError(validationError);
+                return;
+            }
             dialog.current?.close();
         } catch {
-            setError('Could not confirm creation. Check the name and connection, then try again.');
+            if (!id) {
+                setError('Open Glork on localhost or over HTTPS to create an item.');
+                return;
+            }
+            setRetryId(id);
+            setError(
+                'Could not confirm creation. Retry with the original title, or cancel and check Projects before starting another project.',
+            );
         } finally {
             setBusy(false);
         }
@@ -41,7 +53,7 @@ export function CreateButton({
                     if (busy) e.preventDefault();
                 }}
                 onClose={() => {
-                    creationId.current = null;
+                    setRetryId(undefined);
                     setValue('');
                     setError('');
                 }}
@@ -51,6 +63,7 @@ export function CreateButton({
                     {label}
                     <input
                         disabled={busy}
+                        readOnly={!!retryId}
                         value={value}
                         onChange={(e) => setValue(e.target.value)}
                         onKeyDown={(e) => {
@@ -71,7 +84,7 @@ export function CreateButton({
                         Cancel
                     </button>
                     <button className="primary" disabled={busy || !value.trim()} onClick={() => void submit()}>
-                        {busy ? 'Creating…' : 'Create'}
+                        {busy ? 'Creating…' : retryId ? 'Retry' : 'Create'}
                     </button>
                 </div>
             </dialog>

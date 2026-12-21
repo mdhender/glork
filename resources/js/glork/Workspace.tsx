@@ -9,6 +9,7 @@ type Entry = {
     error?: string;
     missing?: boolean;
     saving?: boolean;
+    deletion?: 'pending' | 'deleted' | { version: number; status: number };
 };
 type Entries = Record<number, Entry>;
 type Change = (id: number, apply: (entry: Entry) => Entry) => void;
@@ -150,7 +151,7 @@ function Autosave({
             notes: metadata.Notes,
             target_words: target ? Number(target) : null,
         }));
-        let message = 'Check your connection and retry.';
+        let message = 'Could not confirm the save. Check your connection and retry.';
         let missing = false;
         try {
             const result = await request.put(`/projects/${id}`, {
@@ -158,7 +159,8 @@ function Autosave({
                 onHttpException: (response) => {
                     missing = response.status === 404;
                     if (response.status === 409)
-                        message = 'Project changed elsewhere. Copy your edits before reloading.';
+                        message =
+                            'A newer version exists. Your previous save may have succeeded. Copy your edits before loading the latest version.';
                 },
             });
             if (!result) return;
@@ -215,6 +217,7 @@ export function useProject(project: SavedProject | null) {
         entry,
         entries,
         discard: () => change(id, (e) => ({ saved: e.saved, draft: e.draft })),
-        forget: () => change(id, () => ({})),
+        setDeletion: (deletion: Entry['deletion']) =>
+            change(id, (e) => (deletion === 'deleted' ? { deletion } : { ...e, deletion })),
     };
 }
