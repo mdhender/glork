@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import { demoProjects, project, statuses, steps, subjects, type Project, type EditorProps } from '../glork/project';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, router, useHttp } from '@inertiajs/react';
+import { statuses, steps, subjects, type Summary, type SavedProject, type EditorProps } from '../glork/project';
+import { WorkspaceLayout, useProject } from '../glork/Workspace';
 import { Plot, Characters, Scenes, Reference, Handoff } from '../glork/Editors';
 import { CreateButton, DeleteButton } from '../glork/Dialogs';
 import '../../css/glork.css';
 
-function Progress({ p, update, step }: EditorProps) {
+function Progress({ p, edit, step }: EditorProps) {
     const status = p.progress[step - 1];
     return (
         <select
@@ -12,7 +14,7 @@ function Progress({ p, update, step }: EditorProps) {
             aria-label={`${steps[step - 1]} status`}
             data-status={status}
             value={status}
-            onChange={(e) => update({ progress: p.progress.with(step - 1, e.target.value) })}
+            onChange={(e) => edit({ progress: p.progress.with(step - 1, e.target.value) })}
         >
             {statuses.map((s) => (
                 <option key={s}>{s}</option>
@@ -64,15 +66,25 @@ function Overview(props: EditorProps) {
     );
 }
 
-export default function Glork() {
-    const [projects, setProjects] = useState(demoProjects);
-    const [id, setId] = useState(projects.find((item) => !item.archived)?.id ?? '');
-    const [step, setStep] = useState(0);
+type Props = { projects: Summary[]; archived: Summary[]; project: SavedProject | null; step: number };
+
+export default function Glork({ projects: listed, archived: hidden, project, step }: Props) {
+    const { p, saved, entry, entries, update, edit, discard, forget } = useProject(project);
+    const id = project?.id;
+    const projects = [...listed, ...hidden].map((item) => {
+        const latest = entries[item.id]?.saved;
+        return latest && latest.version > item.version ? latest : item;
+    });
+    const active = projects.filter((item) => !item.archived);
+    const archived = projects.filter((item) => item.archived);
+    const create = useHttp<{ title: string }, SavedProject>({ title: '' });
+    const deletion = useHttp<{ version: number }>({ version: 0 });
+    const [deleteError, setDeleteError] = useState('');
+    const [showArchive, setShowArchive] = useState(false);
     const [person, selectPerson] = useState('');
     const [scene, selectScene] = useState('');
     const [nav, setNav] = useState(false);
     const [reference, setReference] = useState(false);
-    const [dirty, setDirty] = useState(false);
     const main = useRef<HTMLElement>(null);
     useEffect(() => {
         const wide = matchMedia('(min-width: 1024px)');
@@ -84,42 +96,35 @@ export default function Glork() {
         wide.addEventListener('change', resetPanels);
         return () => wide.removeEventListener('change', resetPanels);
     }, []);
-    useEffect(() => {
-        if (!dirty) return;
-        function warn(e: BeforeUnloadEvent) {
-            e.preventDefault();
-            e.returnValue = true;
-        }
-        window.addEventListener('beforeunload', warn);
-        return () => window.removeEventListener('beforeunload', warn);
-    }, [dirty]);
-    const p = projects.find((item) => item.id === id);
-    function update(change: Partial<Project>) {
-        setProjects(projects.map((item) => (item.id === id ? { ...item, ...change } : item)));
-        setDirty(true);
-    }
     function go(next: number) {
-        setStep(next);
+        const suffix = next === 0 ? '' : next === -1 ? '/settings' : `/steps/${next}`;
+        router.visit(`/projects/${id}${suffix}`, { preserveState: true });
         if (window.matchMedia('(max-width: 1023px)').matches) {
             setNav(false);
             setReference(false);
         }
         main.current?.scrollTo(0, 0);
     }
-    function open(next: string) {
-        setId(next);
-        selectPerson('');
-        selectScene('');
-        go(0);
+    async function remove() {
+        if (!saved) return;
+        setDeleteError('');
+        deletion.transform(() => ({ version: saved.version }));
+        try {
+            await deletion.delete(`/projects/${saved.id}`);
+            forget();
+            router.visit('/', { replace: true });
+        } catch {
+            setDeleteError('Deletion failed. Check your connection or reload to check for newer edits.');
+        }
     }
     const character = p?.characters.find((c) => c.id === person) ?? p?.characters[0];
     const current = p?.scenes.find((s) => s.id === scene) ?? p?.scenes[0];
-    const props = p && { p, update, step, go };
+    const props = p && { p, update, edit, step, go };
     const group = Object.values(subjects).find((numbers) => numbers.includes(step));
     return (
         <div className="glork" data-nav={nav} data-reference={reference}>
-            <header className="row border-b bg-white px-4 py-3 sm:px-6">
-                <div className="mr-3 flex items-center gap-2 font-serif text-2xl font-semibold tracking-tight text-teal-900">
+            <header className="row justify-between border-b bg-white px-4 py-3 sm:px-6">
+                <div className="flex items-center gap-2 font-serif text-2xl font-semibold tracking-tight text-teal-900 sm:mr-3">
                     <svg width="30" height="30" viewBox="-16 -16 32 32" aria-hidden>
                         {[0, 60, 120, 180, 240, 300].map((angle) => (
                             <path
@@ -132,48 +137,86 @@ export default function Glork() {
                             />
                         ))}
                     </svg>
-                    Glork
+                    <span className={p ? 'max-sm:sr-only' : ''}>Glork</span>
                 </div>
-                <select
-                    aria-label="Current project"
-                    className="min-w-0 max-w-56 flex-1 truncate font-semibold"
-                    value={id}
-                    onChange={(e) => open(e.target.value)}
-                >
-                    {!p && <option value="">Select project</option>}
-                    {projects
-                        .filter((item) => !item.archived)
-                        .map((item) => (
+                {p && (
+                    <Link href="/" className="link">
+                        Projects
+                    </Link>
+                )}
+                {p && (
+                    <select
+                        aria-label="Current project"
+                        className="min-w-0 max-w-56 flex-1 truncate font-semibold"
+                        value={id}
+                        onChange={(e) => router.visit(`/projects/${e.target.value}`)}
+                    >
+                        {active.map((item) => (
                             <option key={item.id} value={item.id}>
                                 {item.title}
                             </option>
                         ))}
-                    {projects.some((item) => item.archived) && (
-                        <optgroup label="Archived">
-                            {projects
-                                .filter((item) => item.archived)
-                                .map((item) => (
+                        {archived.length > 0 && (
+                            <optgroup label="Archived">
+                                {archived.map((item) => (
                                     <option key={item.id} value={item.id}>
                                         {item.title}
                                     </option>
                                 ))}
-                        </optgroup>
-                    )}
-                </select>
-                <span className="order-last w-full text-xs text-amber-800 sm:order-none sm:ml-auto sm:w-auto">
-                    Demo only · Changes lost on reload
+                            </optgroup>
+                        )}
+                    </select>
+                )}
+                <span
+                    role="status"
+                    className="order-last w-full text-xs text-teal-800 empty:hidden sm:order-none sm:ml-auto sm:w-auto"
+                >
+                    {p &&
+                        (deletion.processing
+                            ? 'Deleting…'
+                            : entry.error
+                              ? 'Project changes not saved'
+                              : entry.saving
+                                ? 'Saving project…'
+                                : entry.pending
+                                  ? 'Unsaved project changes'
+                                  : 'Project details and progress saved')}
                 </span>
                 <CreateButton
                     title="New project"
                     label="Working title"
-                    create={(title) => {
-                        const created = project(crypto.randomUUID(), title);
-                        setProjects([created, ...projects]);
-                        open(created.id);
-                        setDirty(true);
+                    create={async (title) => {
+                        create.transform(() => ({ title }));
+                        const created = await create.post('/projects');
+                        if (!created) throw new Error('Invalid project title');
+                        router.visit(`/projects/${created.id}`);
                     }}
                 />
             </header>
+            {entry.error && (
+                <div className="row bg-red-50 px-4 py-2 text-red-900" role="alert">
+                    Save failed. {entry.error}
+                    <button className="link" onClick={() => edit({})}>
+                        Retry
+                    </button>
+                    <button
+                        className="danger"
+                        onClick={() => {
+                            if (window.confirm('Discard unsaved project details and progress?')) {
+                                discard();
+                                router.reload();
+                            }
+                        }}
+                    >
+                        Discard edits
+                    </button>
+                </div>
+            )}
+            {deleteError && (
+                <p className="bg-red-50 p-3 text-red-900" role="alert">
+                    {deleteError}
+                </p>
+            )}
             {p && props ? (
                 <>
                     <nav className="row justify-between border-b bg-white px-4 py-2" aria-label="Workspace">
@@ -243,12 +286,18 @@ export default function Glork() {
                                                 : step === 0
                                                   ? 'Project overview'
                                                   : 'Project settings'}
-                                            {p.archived ? ' · Archived' : ''}
+                                            {saved?.archived ? ' · Archived' : ''}
                                         </div>
                                         <h1>{step > 0 ? steps[step - 1] : p.title}</h1>
                                     </div>
                                     {step > 0 && <Progress {...props} />}
                                 </div>
+                                {((step > 0 && step < 10) || entry.draft) && (
+                                    <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                                        Draft content is temporary and will be lost on reload. Only project details and
+                                        step progress are saved.
+                                    </p>
+                                )}
                                 {group && group.length > 1 && (
                                     <div className="row">
                                         {group.map((n) => (
@@ -268,15 +317,13 @@ export default function Glork() {
                                 )}
                                 {step === 0 && <Overview {...props} />}
                                 {step === -1 && (
-                                    <section className="paper grid gap-4">
+                                    <fieldset className="paper grid gap-4" disabled={deletion.processing}>
                                         <label>
                                             Working title
                                             <input
                                                 value={p.title}
-                                                onChange={(e) => update({ title: e.target.value })}
-                                                onBlur={() => {
-                                                    if (!p.title.trim()) update({ title: 'Untitled project' });
-                                                }}
+                                                required
+                                                onChange={(e) => edit({ title: e.target.value })}
                                             />
                                         </label>
                                         {['Author', 'Genre', 'Target words', 'Notes'].map((name) => (
@@ -287,7 +334,7 @@ export default function Glork() {
                                                         rows={5}
                                                         value={p.metadata[name] ?? ''}
                                                         onChange={(e) =>
-                                                            update({
+                                                            edit({
                                                                 metadata: { ...p.metadata, [name]: e.target.value },
                                                             })
                                                         }
@@ -297,12 +344,7 @@ export default function Glork() {
                                                         inputMode={name === 'Target words' ? 'numeric' : undefined}
                                                         value={p.metadata[name] ?? ''}
                                                         onChange={(e) => {
-                                                            if (
-                                                                name === 'Target words' &&
-                                                                !/^\d*$/.test(e.target.value)
-                                                            )
-                                                                return;
-                                                            update({
+                                                            edit({
                                                                 metadata: { ...p.metadata, [name]: e.target.value },
                                                             });
                                                         }}
@@ -310,25 +352,26 @@ export default function Glork() {
                                                 )}
                                             </label>
                                         ))}
-                                        <div className="row justify-between">
+                                        {saved && (
+                                            <p className="muted">
+                                                Created {new Date(saved.created_at).toLocaleDateString()} · Modified{' '}
+                                                {new Date(saved.updated_at).toLocaleString()}
+                                            </p>
+                                        )}
+                                        <fieldset className="row justify-between" disabled={!!entry.pending}>
                                             <button
                                                 className="outline-btn"
-                                                onClick={() => update({ archived: !p.archived })}
+                                                onClick={() => edit({ archived: !saved?.archived })}
                                             >
-                                                {p.archived ? 'Restore' : 'Archive'} project
+                                                {saved?.archived ? 'Restore' : 'Archive'} project
                                             </button>
                                             <DeleteButton
                                                 label="Delete project"
                                                 message={`Delete ${p.title} and all its planning material?`}
-                                                remove={() => {
-                                                    const rest = projects.filter((item) => item !== p);
-                                                    setProjects(rest);
-                                                    open(rest.find((item) => !item.archived)?.id ?? '');
-                                                    setDirty(true);
-                                                }}
+                                                remove={() => void remove()}
                                             />
-                                        </div>
-                                    </section>
+                                        </fieldset>
+                                    </fieldset>
                                 )}
                                 {group === subjects.Plot && <Plot {...props} />}
                                 {group === subjects.Characters && (
@@ -346,8 +389,44 @@ export default function Glork() {
                     </div>
                 </>
             ) : (
-                <p className="m-auto">Create a project or choose one above.</p>
+                <main className="mx-auto w-full max-w-3xl overflow-auto px-5 py-10">
+                    <h1>Projects</h1>
+                    <div className="row my-5">
+                        <button className="tab" aria-current={!showArchive} onClick={() => setShowArchive(false)}>
+                            Active ({active.length})
+                        </button>
+                        <button className="tab" aria-current={showArchive} onClick={() => setShowArchive(true)}>
+                            Archived ({archived.length})
+                        </button>
+                    </div>
+                    <section className="paper grid divide-y">
+                        {(showArchive ? archived : active).map((item) => (
+                            <div className="row justify-between py-3" key={item.id}>
+                                <Link
+                                    className="flex-1 font-serif text-xl text-teal-950 hover:underline"
+                                    href={`/projects/${item.id}`}
+                                >
+                                    {item.title}
+                                </Link>
+                                {entries[item.id]?.pending && <span className="text-amber-800">Unsaved changes</span>}
+                                <Link className="link" href={`/projects/${item.id}/settings`}>
+                                    Settings ↗
+                                </Link>
+                            </div>
+                        ))}
+                        {showArchive && !archived.length && <p>No archived projects.</p>}
+                        {!showArchive && !active.length && (
+                            <p>
+                                {archived.length
+                                    ? 'No active projects. Open Archived to restore one, or create a new project.'
+                                    : 'Choose New project to start your first novel. All you need is a working title.'}
+                            </p>
+                        )}
+                    </section>
+                </main>
             )}
         </div>
     );
 }
+
+Glork.layout = (page: ReactNode) => <WorkspaceLayout>{page}</WorkspaceLayout>;

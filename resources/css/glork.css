@@ -57,7 +57,7 @@
         & .step {
             @apply flex w-full items-center gap-2 rounded-lg px-2 py-2.5 text-left;
         }
-        & :is(.outline-btn, .tab, .step):enabled:hover {
+        & :is(.outline-btn, .tab, .step):enabled:hover:not([aria-current='true']) {
             @apply bg-stone-100;
         }
         & button[aria-current='true'] {

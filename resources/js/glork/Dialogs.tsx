@@ -7,14 +7,23 @@ export function CreateButton({
 }: {
     title: string;
     label: string;
-    create: (name: string) => void;
+    create: (name: string) => void | Promise<void>;
 }) {
     const dialog = useRef<HTMLDialogElement>(null);
     const [value, setValue] = useState('');
-    function submit() {
-        if (value.trim()) {
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    async function submit() {
+        if (!value.trim() || busy) return;
+        setBusy(true);
+        setError('');
+        try {
+            await create(value.trim());
             dialog.current?.close();
-            create(value.trim());
+        } catch {
+            setError('Could not create. Check the name and connection, then try again.');
+        } finally {
+            setBusy(false);
         }
     }
     return (
@@ -26,26 +35,40 @@ export function CreateButton({
                 ref={dialog}
                 className="paper m-auto w-96 backdrop:bg-teal-950/30"
                 aria-label={title}
-                onClose={() => setValue('')}
+                onCancel={(e) => {
+                    if (busy) e.preventDefault();
+                }}
+                onClose={() => {
+                    setValue('');
+                    setError('');
+                }}
             >
                 <h2>{title}</h2>
                 <label className="my-4">
                     {label}
                     <input
+                        disabled={busy}
                         value={value}
                         onChange={(e) => setValue(e.target.value)}
                         onKeyDown={(e) => {
                             if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
                             e.preventDefault();
-                            submit();
+                            void submit();
                         }}
                         autoFocus
                     />
                 </label>
+                {error && (
+                    <p role="alert" className="mb-3 text-red-800">
+                        {error}
+                    </p>
+                )}
                 <div className="row justify-end">
-                    <button onClick={() => dialog.current?.close()}>Cancel</button>
-                    <button className="primary" disabled={!value.trim()} onClick={submit}>
-                        Create
+                    <button disabled={busy} onClick={() => dialog.current?.close()}>
+                        Cancel
+                    </button>
+                    <button className="primary" disabled={busy || !value.trim()} onClick={() => void submit()}>
+                        {busy ? 'Creating…' : 'Create'}
                     </button>
                 </div>
             </dialog>

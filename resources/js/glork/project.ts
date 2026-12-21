@@ -51,11 +51,32 @@ export function scene(id: string) {
     return { id, title: '', summary: '', chapter: '', pov: '', target: '', notes: {} as Notes };
 }
 export type Scene = ReturnType<typeof scene>;
-export function project(id: string, title: string) {
+export type Summary = { id: number; title: string; archived: boolean; version: number };
+export type SavedProject = Summary & {
+    author: string;
+    genre: string;
+    target_words: number | null;
+    notes: string;
+    progress: string[];
+    created_at: string;
+    updated_at: string;
+};
+export function fields(p: SavedProject) {
     return {
-        id,
-        title,
-        metadata: {} as Notes,
+        title: p.title,
+        archived: p.archived,
+        progress: p.progress,
+        metadata: {
+            Author: p.author,
+            Genre: p.genre,
+            'Target words': p.target_words?.toString() ?? '',
+            Notes: p.notes,
+        } as Notes,
+    };
+}
+export type Fields = ReturnType<typeof fields>;
+export function draft() {
+    return {
         premise: '',
         plot: { 2: sections.map(() => ''), 4: sections.map(() => ''), 6: sections.map(() => '') } as Record<
             number,
@@ -63,63 +84,14 @@ export function project(id: string, title: string) {
         >,
         characters: [] as Character[],
         scenes: [] as Scene[],
-        progress: steps.map(() => statuses[0]),
-        archived: false,
     };
 }
-export type Project = ReturnType<typeof project>;
+export type Draft = ReturnType<typeof draft>;
+export type Project = Fields & Draft;
 export type EditorProps = {
     p: Project;
-    update: (change: Partial<Project>) => void;
+    update: (change: Partial<Draft>) => void;
+    edit: (change: Partial<Fields>) => void;
     step: number;
     go: (step: number) => void;
 };
-export function demoProjects() {
-    const harbor = project('harbor', 'Red Harbor');
-    harbor.metadata = {
-        Author: 'Alex Reed',
-        Genre: 'Mystery',
-        'Target words': '85000',
-        Notes: 'A coastal mystery set during the last week of the fishing season.',
-    };
-    harbor.premise = 'A lighthouse keeper must prove her brother is alive before the town buries an empty coffin.';
-    harbor.progress.splice(0, 4, 'Complete', 'Complete', 'In progress', 'In progress');
-    harbor.plot[2] = [
-        'Mara keeps the light at Red Harbor, where her brother vanished in a storm.',
-        'His boat slips back into port with a fresh log entry in his hand.',
-        'The harbor master admits he saw the boat leave after the search ended.',
-        'Mara follows a signal to the old quarantine station and finds her brother trapped inside.',
-        'She brings him home as the funeral bells begin to ring.',
-    ];
-    harbor.characters = [
-        {
-            id: 'mara',
-            name: 'Mara Quinn',
-            notes: {
-                Role: 'Lighthouse keeper',
-                Objective: 'Find her brother before the funeral.',
-                Opposition: 'The harbor master has closed the channel.',
-            },
-        },
-        { id: 'jonah', name: 'Jonah Quinn', notes: { Role: 'Missing sailor' } },
-    ];
-    harbor.scenes = [
-        {
-            ...scene('watch'),
-            title: 'The last watch',
-            summary: 'Mara sees a familiar hull in the fog.',
-            pov: 'mara',
-            chapter: '1',
-            target: '1200',
-        },
-        {
-            ...scene('log'),
-            title: 'The logbook',
-            summary: 'A fresh entry changes the search.',
-            chapter: '1',
-            pov: 'mara',
-            target: '900',
-        },
-    ];
-    return [harbor, project('orchard', 'Clockwork Orchard'), project('glass', 'Glass Saints')];
-}
