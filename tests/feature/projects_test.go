@@ -105,6 +105,7 @@ func TestArchiveRestoreAndDelete(t *testing.T) {
 	c.Get("/").AssertProp("projects.0.id", p.ID).AssertPropCount("archived", 0)
 	c.DeleteJSON(path, map[string]int{"version": 3}).AssertNoContent()
 	c.DeleteJSON(path, map[string]int{"version": 3}).AssertNotFound()
+	c.PutJSON(path, data).AssertNotFound()
 	c.Get(path).AssertNotFound()
 	c.Get("/").AssertPropCount("projects", 0).AssertPropCount("archived", 0)
 }

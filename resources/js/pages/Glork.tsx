@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, router, useHttp } from '@inertiajs/react';
 import { statuses, steps, subjects, type Summary, type SavedProject, type EditorProps } from '../glork/project';
-import { WorkspaceLayout, useProject } from '../glork/Workspace';
+import { LocalCopies, WorkspaceLayout, useProject } from '../glork/Workspace';
 import { Plot, Characters, Scenes, Reference, Handoff } from '../glork/Editors';
 import { CreateButton, DeleteButton } from '../glork/Dialogs';
 import '../../css/glork.css';
@@ -80,6 +80,24 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
     const create = useHttp<{ title: string }, SavedProject>({ title: '' });
     const deletion = useHttp<{ version: number }>({ version: 0 });
     const [deleteError, setDeleteError] = useState<{ version: number; status: number }>();
+    const [refreshing, setRefreshing] = useState(false);
+    const [failedVersion, setFailedVersion] = useState<number>();
+    const refreshFailed = failedVersion !== undefined && failedVersion === saved?.version && !entry.pending;
+    function refreshProject() {
+        setRefreshing(true);
+        setFailedVersion(undefined);
+        let confirmed = false;
+        router.reload({
+            onSuccess: () => {
+                confirmed = true;
+            },
+            onNetworkError: () => false,
+            onFinish: () => {
+                setRefreshing(false);
+                if (!confirmed) setFailedVersion(saved?.version);
+            },
+        });
+    }
     const deleteStatus =
         deleteError && deleteError.version === saved?.version && !entry.pending ? deleteError.status : undefined;
     const [showArchive, setShowArchive] = useState(false);
@@ -188,7 +206,11 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                 ? 'Saving project…'
                                 : entry.pending
                                   ? 'Unsaved project changes'
-                                  : 'Project details and progress saved')}
+                                  : refreshing
+                                    ? 'Refreshing project…'
+                                    : refreshFailed
+                                      ? 'Using last confirmed version'
+                                      : 'Project details and progress saved')}
                 </span>
                 <CreateButton
                     title="New project"
@@ -201,6 +223,22 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                     }}
                 />
             </header>
+            {refreshFailed && (
+                <div className="row bg-amber-50 px-4 py-2 text-amber-900" role="alert">
+                    Could not refresh this project. Showing the last confirmed version.
+                    <button className="link" onClick={refreshProject}>
+                        Try again
+                    </button>
+                </div>
+            )}
+            {entry.missing && (
+                <div className="row bg-red-50 px-4 py-2 text-red-900" role="alert">
+                    This project was deleted. Your work is still in this tab.
+                    <Link href="/" className="link">
+                        Recover unsaved work
+                    </Link>
+                </div>
+            )}
             {entry.error && (
                 <div className="row bg-red-50 px-4 py-2 text-red-900" role="alert">
                     Save failed. {entry.error}
@@ -213,7 +251,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                             if (window.confirm('Discard unsaved project details and progress?')) {
                                 setDeleteError(undefined);
                                 discard();
-                                router.reload();
+                                refreshProject();
                             }
                         }}
                     >
@@ -344,7 +382,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                 {step === -1 && (
                                     <fieldset
                                         className="paper grid gap-4"
-                                        disabled={deletion.processing || deleteStatus === 404}
+                                        disabled={deletion.processing || deleteStatus === 404 || entry.missing}
                                     >
                                         <label>
                                             Working title
@@ -419,6 +457,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
             ) : (
                 <main className="mx-auto w-full max-w-3xl overflow-auto px-5 py-10">
                     <h1>Projects</h1>
+                    <LocalCopies projects={projects} />
                     <div className="row my-5">
                         <button className="tab" aria-current={!showArchive} onClick={() => setShowArchive(false)}>
                             Active ({active.length})

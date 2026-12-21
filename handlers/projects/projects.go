@@ -133,7 +133,7 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if count == 0 {
-		return web.Abort(http.StatusConflict)
+		return writeConflict(r, id)
 	}
 	p, err := model.Find[models.Project](r, id)
 	if err != nil {
@@ -163,14 +163,18 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if count == 0 {
-		exists, err := model.Query[models.Project]().WhereEq("id", id).Exists(r)
-		if err != nil {
-			return web.Fail(err)
-		}
-		if !exists {
-			return web.Abort(http.StatusNotFound)
-		}
-		return web.Abort(http.StatusConflict)
+		return writeConflict(r, id)
 	}
 	return web.NoContent()
+}
+
+func writeConflict(r *web.Request, id int64) *web.Response {
+	exists, err := model.Query[models.Project]().WhereEq("id", id).Exists(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !exists {
+		return web.Abort(http.StatusNotFound)
+	}
+	return web.Abort(http.StatusConflict)
 }

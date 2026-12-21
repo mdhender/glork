@@ -1,12 +1,13 @@
 import { router, useHttp } from '@inertiajs/react';
 import { createContext, useContext, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
-import { draft, fields, type Draft, type Fields, type SavedProject } from './project';
+import { draft, fields, sections, steps, type Draft, type Fields, type SavedProject, type Summary } from './project';
 
 type Entry = {
     draft?: Draft;
     saved?: SavedProject;
     pending?: Fields;
     error?: string;
+    missing?: boolean;
     saving?: boolean;
 };
 type Entries = Record<number, Entry>;
@@ -38,8 +39,9 @@ export function WorkspaceLayout({ children }: { children: ReactNode }) {
         <Workspace.Provider value={{ entries, change }}>
             {children}
             {Object.values(entries).map(
-                ({ pending, saved, error, saving }) =>
+                ({ pending, saved, error, saving, missing }) =>
                     pending &&
+                    !missing &&
                     saved && (
                         <Autosave
                             key={saved.id}
@@ -52,6 +54,67 @@ export function WorkspaceLayout({ children }: { children: ReactNode }) {
             )}
         </Workspace.Provider>
     );
+}
+
+function recoveryText({ pending, draft }: Entry) {
+    const lines: string[] = [];
+    function add(label: string, value: string) {
+        if (value) lines.push(`${label}: ${value}`);
+    }
+    if (draft) add('Premise', draft.premise);
+    if (pending) {
+        add('Working title', pending.title);
+        for (const [name, value] of Object.entries(pending.metadata)) add(name, value);
+        lines.push(pending.archived ? 'Archived' : 'Active');
+        pending.progress.forEach((status, i) => add(steps[i], status));
+    }
+    if (draft) {
+        for (const [step, parts] of Object.entries(draft.plot)) {
+            parts.forEach((text, i) => add(`${steps[Number(step) - 1]} · ${sections[i]}`, text));
+        }
+        for (const character of draft.characters) {
+            lines.push(`Character: ${character.name}`);
+            for (const [name, value] of Object.entries(character.notes)) add(name, value);
+        }
+        for (const scene of draft.scenes) {
+            lines.push(`Scene: ${scene.title}`);
+            add('Viewpoint', draft.characters.find((c) => c.id === scene.pov)?.name ?? '');
+            add('Chapter', scene.chapter);
+            add('Target words', scene.target);
+            add('Summary', scene.summary);
+            for (const [name, value] of Object.entries(scene.notes)) add(name, value);
+        }
+    }
+    return lines.join('\n\n');
+}
+
+export function LocalCopies({ projects }: { projects: Summary[] }) {
+    const { entries, change } = useContext(Workspace)!;
+    return Object.entries(entries).map(([key, entry]) => {
+        const id = Number(key);
+        if ((!entry.pending && !entry.draft) || projects.some((project) => project.id === id)) return null;
+        const title = entry.pending?.title || entry.saved?.title || `Project ${id}`;
+        return (
+            <section key={id} className="paper mt-5 grid gap-3">
+                <h2>Unsaved work from {title}</h2>
+                <p className="text-amber-900">
+                    This project is no longer available. Copy your work before closing or reloading this tab.
+                </p>
+                <label>
+                    <span className="sr-only">Unsaved work from {title}</span>
+                    <textarea readOnly rows={7} value={recoveryText(entry)} />
+                </label>
+                <button
+                    className="danger justify-self-start"
+                    onClick={() => {
+                        if (window.confirm(`Discard all unsaved work from ${title}?`)) change(id, () => ({}));
+                    }}
+                >
+                    Discard local copy
+                </button>
+            </section>
+        );
+    });
 }
 
 function Autosave({
@@ -88,10 +151,12 @@ function Autosave({
             target_words: target ? Number(target) : null,
         }));
         let message = 'Check your connection and retry.';
+        let missing = false;
         try {
             const result = await request.put(`/projects/${id}`, {
                 onError: (errors) => fail(String(Object.values(errors)[0])),
                 onHttpException: (response) => {
+                    missing = response.status === 404;
                     if (response.status === 409)
                         message = 'Project changed elsewhere. Copy your edits before reloading.';
                 },
@@ -105,6 +170,10 @@ function Autosave({
                 pending: e.pending === pending ? undefined : e.pending,
             }));
         } catch {
+            if (missing) {
+                change(id, (e) => ({ ...e, saving: false, missing: true }));
+                return;
+            }
             fail(message);
         }
     });
@@ -132,7 +201,11 @@ export function useProject(project: SavedProject | null) {
         change(id, (e) => ({ ...e, saved, pending: { ...values, ...changeSet }, error: undefined }));
     }
     function update(changeSet: Partial<Draft>) {
-        change(id, (e) => ({ ...e, draft: { ...(e.draft ?? draft()), ...changeSet } }));
+        change(id, (e) => ({
+            ...e,
+            saved: e.saved ?? saved ?? undefined,
+            draft: { ...(e.draft ?? draft()), ...changeSet },
+        }));
     }
     return {
         p,
@@ -141,7 +214,7 @@ export function useProject(project: SavedProject | null) {
         update,
         entry,
         entries,
-        discard: () => change(id, (e) => ({ draft: e.draft })),
+        discard: () => change(id, (e) => ({ saved: e.saved, draft: e.draft })),
         forget: () => change(id, () => ({})),
     };
 }
