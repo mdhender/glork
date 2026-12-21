@@ -66,7 +66,7 @@ function Overview(props: EditorProps) {
 
 export default function Glork() {
     const [projects, setProjects] = useState(demoProjects);
-    const [id, setId] = useState(projects[0].id);
+    const [id, setId] = useState(projects[0]?.id ?? '');
     const [step, setStep] = useState(0);
     const [person, selectPerson] = useState('');
     const [scene, selectScene] = useState('');
