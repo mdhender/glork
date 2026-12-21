@@ -1,3 +1,5 @@
+import { WorkspaceLayout } from '../glork/Workspace';
+
 interface Props {
     error: {
         status: number;
@@ -19,3 +21,5 @@ export default function Error({ error }: Props) {
         </>
     );
 }
+
+Error.layout = WorkspaceLayout;

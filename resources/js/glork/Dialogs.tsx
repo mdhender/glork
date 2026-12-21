@@ -7,9 +7,10 @@ export function CreateButton({
 }: {
     title: string;
     label: string;
-    create: (name: string) => void | Promise<void>;
+    create: (name: string, id: string) => void | Promise<void>;
 }) {
     const dialog = useRef<HTMLDialogElement>(null);
+    const creationId = useRef<string | null>(null);
     const [value, setValue] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -18,10 +19,11 @@ export function CreateButton({
         setBusy(true);
         setError('');
         try {
-            await create(value.trim());
+            creationId.current ??= crypto.randomUUID();
+            await create(value.trim(), creationId.current);
             dialog.current?.close();
         } catch {
-            setError('Could not create. Check the name and connection, then try again.');
+            setError('Could not confirm creation. Check the name and connection, then try again.');
         } finally {
             setBusy(false);
         }
@@ -39,6 +41,7 @@ export function CreateButton({
                     if (busy) e.preventDefault();
                 }}
                 onClose={() => {
+                    creationId.current = null;
                     setValue('');
                     setError('');
                 }}

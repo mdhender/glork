@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, router, useHttp } from '@inertiajs/react';
 import { statuses, steps, subjects, type Summary, type SavedProject, type EditorProps } from '../glork/project';
 import { WorkspaceLayout, useProject } from '../glork/Workspace';
@@ -79,7 +79,9 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
     const archived = projects.filter((item) => item.archived);
     const create = useHttp<{ title: string }, SavedProject>({ title: '' });
     const deletion = useHttp<{ version: number }>({ version: 0 });
-    const [deleteError, setDeleteError] = useState('');
+    const [deleteError, setDeleteError] = useState<{ version: number; status: number }>();
+    const deleteStatus =
+        deleteError && deleteError.version === saved?.version && !entry.pending ? deleteError.status : undefined;
     const [showArchive, setShowArchive] = useState(false);
     const [person, selectPerson] = useState('');
     const [scene, selectScene] = useState('');
@@ -107,14 +109,19 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
     }
     async function remove() {
         if (!saved) return;
-        setDeleteError('');
+        setDeleteError(undefined);
         deletion.transform(() => ({ version: saved.version }));
+        let status = 0;
         try {
-            await deletion.delete(`/projects/${saved.id}`);
+            await deletion.delete(`/projects/${saved.id}`, {
+                onHttpException: (response) => {
+                    status = response.status;
+                },
+            });
             forget();
             router.visit('/', { replace: true });
         } catch {
-            setDeleteError('Deletion failed. Check your connection or reload to check for newer edits.');
+            setDeleteError({ version: saved.version, status });
         }
     }
     const character = p?.characters.find((c) => c.id === person) ?? p?.characters[0];
@@ -172,6 +179,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                     className="order-last w-full text-xs text-teal-800 empty:hidden sm:order-none sm:ml-auto sm:w-auto"
                 >
                     {p &&
+                        deleteStatus === undefined &&
                         (deletion.processing
                             ? 'Deleting…'
                             : entry.error
@@ -185,8 +193,8 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                 <CreateButton
                     title="New project"
                     label="Working title"
-                    create={async (title) => {
-                        create.transform(() => ({ title }));
+                    create={async (title, creationId) => {
+                        create.transform(() => ({ title, creation_id: creationId }));
                         const created = await create.post('/projects');
                         if (!created) throw new Error('Invalid project title');
                         router.visit(`/projects/${created.id}`);
@@ -203,6 +211,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                         className="danger"
                         onClick={() => {
                             if (window.confirm('Discard unsaved project details and progress?')) {
+                                setDeleteError(undefined);
                                 discard();
                                 router.reload();
                             }
@@ -212,9 +221,25 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                     </button>
                 </div>
             )}
-            {deleteError && (
-                <p className="bg-red-50 p-3 text-red-900" role="alert">
-                    {deleteError}
+            {deleteStatus !== undefined && (
+                <p className="row bg-red-50 px-4 py-2 text-red-900" role="alert">
+                    {deleteStatus === 404 ? (
+                        <>
+                            This project has already been deleted.
+                            <Link href="/" className="link" replace>
+                                Return to Projects
+                            </Link>
+                        </>
+                    ) : deleteStatus === 409 ? (
+                        <>
+                            Project changed elsewhere. Review the latest changes before deleting.
+                            <button className="link" onClick={() => router.reload()}>
+                                Load latest changes
+                            </button>
+                        </>
+                    ) : (
+                        'Could not confirm deletion. Check your connection and try again.'
+                    )}
                 </p>
             )}
             {p && props ? (
@@ -317,7 +342,10 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                 )}
                                 {step === 0 && <Overview {...props} />}
                                 {step === -1 && (
-                                    <fieldset className="paper grid gap-4" disabled={deletion.processing}>
+                                    <fieldset
+                                        className="paper grid gap-4"
+                                        disabled={deletion.processing || deleteStatus === 404}
+                                    >
                                         <label>
                                             Working title
                                             <input
@@ -429,4 +457,4 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
     );
 }
 
-Glork.layout = (page: ReactNode) => <WorkspaceLayout>{page}</WorkspaceLayout>;
+Glork.layout = WorkspaceLayout;

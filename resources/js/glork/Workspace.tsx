@@ -13,7 +13,7 @@ type Entries = Record<number, Entry>;
 type Change = (id: number, apply: (entry: Entry) => Entry) => void;
 const Workspace = createContext<{ entries: Entries; change: Change } | null>(null);
 
-// The persistent layout keeps drafts and in-flight saves alive across history navigation.
+// Both Glork and Error must keep this provider mounted across Inertia visits.
 export function WorkspaceLayout({ children }: { children: ReactNode }) {
     const [entries, setEntries] = useState<Entries>({});
     const change: Change = (id, apply) => setEntries((all) => ({ ...all, [id]: apply(all[id] ?? {}) }));

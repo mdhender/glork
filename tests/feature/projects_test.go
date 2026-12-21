@@ -28,6 +28,19 @@ func TestFirstProject(t *testing.T) {
 	}
 }
 
+func TestProjectCreationRetry(t *testing.T) {
+	c := tests.New(t)
+	data := map[string]string{"title": "Echo", "creation_id": "fbdf799e-7b82-43c1-988f-7106d8d79f19"}
+	p := c.PostJSON("/projects", data).AssertCreated().JSON[struct {
+		ID int64 `json:"id"`
+	}]()
+	c.PostJSON("/projects", data).AssertOK().AssertJSONPath("id", p.ID)
+	c.AssertDatabaseCount("projects", 1)
+	data["creation_id"] = "e8b96bb2-6272-48e7-9821-f86ed48dbf55"
+	c.PostJSON("/projects", data).AssertCreated()
+	c.AssertDatabaseCount("projects", 2)
+}
+
 func TestProjectWorkspace(t *testing.T) {
 	c := tests.New(t)
 	p := c.Create(factories.Project)
@@ -36,7 +49,7 @@ func TestProjectWorkspace(t *testing.T) {
 	progress := p.Progress.V
 	progress[0], progress[4], progress[9] = "Complete", "Skipped", "In progress"
 	data := map[string]any{
-		"title": "New title", "genre": "Mystery", "author": "Lee", "notes": "First\nSecond\n",
+		"title": "New title ", "genre": "Mystery", "author": "Lee", "notes": "First\nSecond\n",
 		"target_words": 85001, "archived": false, "progress": progress, "version": 1,
 	}
 	c.Travel(time.Hour)
@@ -46,7 +59,7 @@ func TestProjectWorkspace(t *testing.T) {
 		t.Fatal("modification date did not advance")
 	}
 	c.Get(path+"/settings").AssertProp("step", -1).
-		AssertProp("project.title", "New title").AssertProp("project.genre", "Mystery").
+		AssertProp("project.title", "New title ").AssertProp("project.genre", "Mystery").
 		AssertProp("project.author", "Lee").AssertProp("project.notes", "First\nSecond\n").
 		AssertProp("project.target_words", 85001)
 	for i := range 10 {
@@ -91,6 +104,7 @@ func TestArchiveRestoreAndDelete(t *testing.T) {
 	c.PutJSON(path, data).AssertOK()
 	c.Get("/").AssertProp("projects.0.id", p.ID).AssertPropCount("archived", 0)
 	c.DeleteJSON(path, map[string]int{"version": 3}).AssertNoContent()
+	c.DeleteJSON(path, map[string]int{"version": 3}).AssertNotFound()
 	c.Get(path).AssertNotFound()
 	c.Get("/").AssertPropCount("projects", 0).AssertPropCount("archived", 0)
 }

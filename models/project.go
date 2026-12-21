@@ -10,6 +10,7 @@ import (
 type Project struct {
 	model.Model
 	ID          int64             `json:"id"`
+	CreationID  *string           `json:"-"`
 	Title       string            `json:"title"`
 	Author      string            `json:"author"`
 	Genre       string            `json:"genre"`

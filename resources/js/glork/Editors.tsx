@@ -114,8 +114,7 @@ export function Characters({
     select,
     update,
 }: EditorProps & { character?: Character; select: (id: string) => void }) {
-    function add(name: string) {
-        const id = crypto.randomUUID();
+    function add(name: string, id: string) {
         update({ characters: [...p.characters, { id, name, notes: {} }] });
         select(id);
     }

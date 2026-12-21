@@ -64,11 +64,15 @@ func render(r *web.Request, p *models.Project, step int64) *web.Response {
 }
 
 type newProject struct {
-	Title string `json:"title"`
+	Title      string  `json:"title"`
+	CreationID *string `json:"creation_id"`
 }
 
 func (f *newProject) Rules() validation.Rules {
-	return validation.For(f, rule.Field(&f.Title, rule.Required, rule.Max(255)))
+	return validation.For(f,
+		rule.Field(&f.Title, rule.Required, rule.Max(255)),
+		rule.Field(&f.CreationID, rule.UUID),
+	)
 }
 
 func Store(r *web.Request) *web.Response {
@@ -77,8 +81,16 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	p := models.NewProject(f.Title)
+	p.CreationID = f.CreationID
 	if err := model.Create(r, &p); err != nil {
-		return web.Fail(err)
+		if f.CreationID == nil || !db.IsUniqueViolation(err) {
+			return web.Fail(err)
+		}
+		existing, err := model.Query[models.Project]().WhereEq("creation_id", *f.CreationID).First(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		return web.JSON(existing)
 	}
 	return web.Created(p)
 }
@@ -151,6 +163,13 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if count == 0 {
+		exists, err := model.Query[models.Project]().WhereEq("id", id).Exists(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		if !exists {
+			return web.Abort(http.StatusNotFound)
+		}
 		return web.Abort(http.StatusConflict)
 	}
 	return web.NoContent()
