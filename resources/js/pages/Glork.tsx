@@ -26,7 +26,7 @@ function Overview(props: EditorProps) {
     const count = p.progress.filter((s) => s === 'Complete').length;
     return (
         <>
-            <section className="paper bg-teal-50/50!">
+            <section className="paper bg-teal-50/50">
                 <div className="row justify-between">
                     <h2 className="kicker">Story premise</h2>
                     <button className="link" onClick={() => go(1)}>
@@ -66,7 +66,7 @@ function Overview(props: EditorProps) {
 
 export default function Glork() {
     const [projects, setProjects] = useState(demoProjects);
-    const [id, setId] = useState(projects[0]?.id ?? '');
+    const [id, setId] = useState(projects.find((item) => !item.archived)?.id ?? '');
     const [step, setStep] = useState(0);
     const [person, selectPerson] = useState('');
     const [scene, selectScene] = useState('');
@@ -258,7 +258,10 @@ export default function Glork() {
                                                 aria-current={step === n}
                                                 onClick={() => go(n)}
                                             >
-                                                {n}. {steps[n - 1].replace('Character ', '')}
+                                                {n}.{' '}
+                                                {steps[n - 1].replace(/^Character (.)/, (_, c: string) =>
+                                                    c.toUpperCase(),
+                                                )}
                                             </button>
                                         ))}
                                     </div>
@@ -279,13 +282,32 @@ export default function Glork() {
                                         {['Author', 'Genre', 'Target words', 'Notes'].map((name) => (
                                             <label key={name}>
                                                 {name}
-                                                <textarea
-                                                    rows={name === 'Notes' ? 5 : 1}
-                                                    value={p.metadata[name] ?? ''}
-                                                    onChange={(e) =>
-                                                        update({ metadata: { ...p.metadata, [name]: e.target.value } })
-                                                    }
-                                                />
+                                                {name === 'Notes' ? (
+                                                    <textarea
+                                                        rows={5}
+                                                        value={p.metadata[name] ?? ''}
+                                                        onChange={(e) =>
+                                                            update({
+                                                                metadata: { ...p.metadata, [name]: e.target.value },
+                                                            })
+                                                        }
+                                                    />
+                                                ) : (
+                                                    <input
+                                                        inputMode={name === 'Target words' ? 'numeric' : undefined}
+                                                        value={p.metadata[name] ?? ''}
+                                                        onChange={(e) => {
+                                                            if (
+                                                                name === 'Target words' &&
+                                                                !/^\d*$/.test(e.target.value)
+                                                            )
+                                                                return;
+                                                            update({
+                                                                metadata: { ...p.metadata, [name]: e.target.value },
+                                                            });
+                                                        }}
+                                                    />
+                                                )}
                                             </label>
                                         ))}
                                         <div className="row justify-between">

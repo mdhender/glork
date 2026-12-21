@@ -44,7 +44,7 @@ export function CreateButton({
                 </label>
                 <div className="row justify-end">
                     <button onClick={() => dialog.current?.close()}>Cancel</button>
-                    <button className="primary disabled:bg-stone-100" disabled={!value.trim()} onClick={submit}>
+                    <button className="primary" disabled={!value.trim()} onClick={submit}>
                         Create
                     </button>
                 </div>

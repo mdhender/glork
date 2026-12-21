@@ -1,126 +1,131 @@
 @reference './app.css';
 
-.glork {
-    @apply flex h-dvh flex-col bg-stone-50 text-sm text-stone-800;
-    overflow-wrap: anywhere;
-    & * {
+@layer base {
+    .glork * {
         border-color: #e4e5df;
         min-width: 0;
     }
-    & h1 {
-        @apply font-serif text-3xl tracking-tight text-teal-950 sm:text-4xl;
-    }
-    & h2 {
-        @apply text-base font-semibold;
-    }
-    & .kicker {
-        @apply text-[11px] font-semibold uppercase tracking-[0.15em] text-teal-800;
-    }
-    & .muted {
-        @apply text-[13px] text-stone-600;
-    }
-    & .row {
-        @apply flex flex-wrap items-center gap-2;
-    }
-    & .paper {
-        @apply rounded-xl border bg-white p-4 shadow-xs sm:p-5;
-    }
-    & button,
-    & select {
-        @apply cursor-pointer;
-    }
-    & button:disabled {
-        @apply cursor-default text-stone-500;
-    }
-    & .outline-btn,
-    & .primary,
-    & .tab {
-        @apply rounded-lg px-3 py-2 text-[13px] font-semibold;
-    }
-    & .outline-btn {
-        @apply border bg-white;
-    }
-    & .primary {
-        @apply bg-teal-800 text-white hover:bg-teal-900;
-    }
-    & .link,
-    & .danger {
-        @apply text-[13px] font-semibold text-teal-800 hover:underline;
-    }
-    & .danger {
-        @apply text-red-800;
-    }
-    & .step {
-        @apply flex w-full items-center gap-2 rounded-lg px-2 py-2.5 text-left;
-    }
-    & :is(.outline-btn, .tab, .step):enabled:hover {
-        @apply bg-stone-100;
-    }
-    & button[aria-current='true'] {
-        @apply border-teal-200 bg-teal-100/70 font-semibold text-teal-950;
-    }
-    & .number {
-        @apply grid size-6 shrink-0 place-items-center rounded-full bg-stone-100 text-xs font-medium;
-    }
-    & .status {
-        @apply rounded-lg bg-stone-100 px-2 py-1.5 text-xs font-medium text-stone-600;
-    }
-    & .bar {
-        @apply h-1.5 flex-1 rounded-full bg-stone-200;
-    }
-    & [data-status='Complete'] {
-        @apply bg-teal-100 text-teal-900;
-    }
-    & [data-status='In progress'] {
-        @apply bg-amber-100 text-amber-900;
-    }
-    & [data-status='Skipped'] {
-        @apply bg-slate-200 text-slate-700;
-    }
-    & .bar[data-status='Complete'] {
-        @apply bg-teal-700;
-    }
-    & .bar[data-status='In progress'] {
-        @apply bg-amber-400;
-    }
-    & label {
-        @apply block font-semibold;
-    }
-    & label :is(input, textarea, select) {
-        @apply mt-1.5 block w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-base font-normal leading-relaxed focus:outline-teal-700;
-    }
-    & textarea {
-        @apply resize-y font-serif text-lg;
-    }
-    & aside {
-        @apply shrink-0 overflow-y-auto bg-white py-7;
-    }
-    & .left-pane {
-        @apply w-64 px-3;
-    }
-    & .right-pane {
-        @apply w-64 px-6 leading-relaxed xl:w-72;
-    }
-    &[data-nav='false'] .left-pane,
-    &[data-reference='false'] .right-pane {
-        display: none;
-    }
-    @media (width < 1024px) {
-        & aside.left-pane,
-        & aside.right-pane {
-            width: 100%;
+}
+
+@layer components {
+    .glork {
+        @apply flex h-dvh flex-col bg-stone-50 text-sm text-stone-800;
+        overflow-wrap: anywhere;
+        & h1 {
+            @apply font-serif text-3xl tracking-tight text-teal-950 sm:text-4xl;
         }
-        &[data-nav='true'] main,
-        &[data-reference='true'] main {
+        & h2 {
+            @apply text-base font-semibold;
+        }
+        & .kicker {
+            @apply text-[11px] font-semibold uppercase tracking-[0.15em] text-teal-800;
+        }
+        & .muted {
+            @apply text-[13px] text-stone-600;
+        }
+        & .row {
+            @apply flex flex-wrap items-center gap-2;
+        }
+        & .paper {
+            @apply rounded-xl border bg-white p-4 shadow-xs sm:p-5;
+        }
+        & button,
+        & select {
+            @apply cursor-pointer;
+        }
+        & button:disabled {
+            @apply cursor-default text-stone-500;
+        }
+        & .outline-btn,
+        & .primary,
+        & .tab {
+            @apply rounded-lg px-3 py-2 text-[13px] font-semibold;
+        }
+        & .outline-btn {
+            @apply border bg-white;
+        }
+        & .primary {
+            @apply bg-teal-800 text-white enabled:hover:bg-teal-900 disabled:bg-stone-100;
+        }
+        & .link,
+        & .danger {
+            @apply text-[13px] font-semibold text-teal-800 hover:underline;
+        }
+        & .danger {
+            @apply text-red-800;
+        }
+        & .step {
+            @apply flex w-full items-center gap-2 rounded-lg px-2 py-2.5 text-left;
+        }
+        & :is(.outline-btn, .tab, .step):enabled:hover {
+            @apply bg-stone-100;
+        }
+        & button[aria-current='true'] {
+            @apply border-teal-200 bg-teal-100/70 font-semibold text-teal-950;
+        }
+        & .number {
+            @apply grid size-6 shrink-0 place-items-center rounded-full bg-stone-100 text-xs font-medium;
+        }
+        & .status {
+            @apply rounded-lg bg-stone-100 px-2 py-1.5 text-xs font-medium text-stone-600;
+        }
+        & .bar {
+            @apply h-1.5 flex-1 rounded-full bg-stone-200;
+        }
+        & [data-status='Complete'] {
+            @apply bg-teal-100 text-teal-900;
+        }
+        & [data-status='In progress'] {
+            @apply bg-amber-100 text-amber-900;
+        }
+        & [data-status='Skipped'] {
+            @apply bg-slate-200 text-slate-700;
+        }
+        & .bar[data-status='Complete'] {
+            @apply bg-teal-700;
+        }
+        & .bar[data-status='In progress'] {
+            @apply bg-amber-400;
+        }
+        & label {
+            @apply block font-semibold;
+        }
+        & label :is(input, textarea, select) {
+            @apply mt-1.5 block w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-base font-normal leading-relaxed focus:outline-teal-700;
+        }
+        & textarea {
+            @apply resize-y font-serif text-lg;
+        }
+        & aside {
+            @apply shrink-0 overflow-y-auto bg-white py-7;
+        }
+        & .left-pane {
+            @apply w-64 px-3;
+        }
+        & .right-pane {
+            @apply w-64 px-6 leading-relaxed xl:w-72;
+        }
+        &[data-nav='false'] .left-pane,
+        &[data-reference='false'] .right-pane {
             display: none;
         }
-    }
-    @media (width < 700px) {
-        & nav .tab {
-            @apply px-1.5 text-xs;
+        @media (width < 1024px) {
+            & aside.left-pane,
+            & aside.right-pane {
+                width: 100%;
+            }
+            &[data-nav='true'] main,
+            &[data-reference='true'] main {
+                display: none;
+            }
         }
-        & nav.row {
-            @apply px-2;
+        @media (width < 700px) {
+            & nav .tab {
+                @apply px-1.5 text-xs;
+            }
+            & nav.row {
+                @apply px-2;
+            }
         }
     }
 }

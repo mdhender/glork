@@ -178,6 +178,7 @@ type SceneProps = EditorProps & { current?: Scene; select: (id: string) => void 
 export function Scenes({ p, step, current, select, update, go }: SceneProps) {
     const { scenes } = p;
     const [editing, setEditing] = useState('');
+    const [compact, setCompact] = useState(false);
     function insert(index: number, copy?: Scene) {
         const id = crypto.randomUUID();
         const next = copy ? { ...copy, id } : scene(id);
@@ -229,12 +230,22 @@ export function Scenes({ p, step, current, select, update, go }: SceneProps) {
                     {scenes.length} scenes · {scenes.reduce((total, s) => total + Number(s.target), 0).toLocaleString()}{' '}
                     target words
                 </p>
-                <button className="primary" onClick={() => insert(scenes.length)}>
-                    + Add scene
-                </button>
+                <div className="row">
+                    {scenes.length > 0 && (
+                        <button className="outline-btn" onClick={() => setCompact(!compact)}>
+                            {compact ? 'Expanded cards' : 'Compact list'}
+                        </button>
+                    )}
+                    <button className="primary" onClick={() => insert(scenes.length)}>
+                        + Add scene
+                    </button>
+                </div>
             </div>
             {scenes.map((s, i) => (
-                <section className="paper grid gap-4" key={s.id}>
+                <section
+                    className={compact && editing !== s.id ? 'paper grid gap-1.5 py-2.5 sm:py-3' : 'paper grid gap-4'}
+                    key={s.id}
+                >
                     <div className="row justify-between">
                         <h2>
                             {i + 1}. {s.title || 'Untitled scene'}
@@ -284,7 +295,7 @@ export function Scenes({ p, step, current, select, update, go }: SceneProps) {
                                 {p.characters.find((c) => c.id === s.pov)?.name || 'No viewpoint'} ·{' '}
                                 {s.target ? `${s.target} words` : 'No target'}
                             </p>
-                            <p className="whitespace-pre-wrap">{s.summary || 'No summary yet.'}</p>
+                            {!compact && <p className="whitespace-pre-wrap">{s.summary || 'No summary yet.'}</p>}
                         </div>
                     ) : (
                         <>
@@ -292,8 +303,18 @@ export function Scenes({ p, step, current, select, update, go }: SceneProps) {
                                 Title
                                 <input autoFocus value={s.title} onChange={(e) => edit(s, { title: e.target.value })} />
                             </label>
-                            <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-                                <label className="col-span-2 md:col-span-1">
+                            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                                <label>
+                                    Position
+                                    <select value={i + 1} onChange={(e) => move(i, Number(e.target.value) - 1)}>
+                                        {scenes.map((item, pos) => (
+                                            <option key={item.id} value={pos + 1}>
+                                                {pos + 1} of {scenes.length}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                                <label>
                                     Viewpoint
                                     <select value={s.pov} onChange={(e) => edit(s, { pov: e.target.value })}>
                                         <option value="">Unassigned</option>
@@ -383,7 +404,7 @@ export function Reference({
                     <button className="link text-left" onClick={() => go(1)}>
                         Story premise ↗
                     </button>
-                    <p>{p.premise || 'No premise yet.'}</p>
+                    <p className="whitespace-pre-wrap">{p.premise || 'No premise yet.'}</p>
                 </>
             )}
             {[3, 4, 6, 8].includes(step) && (
@@ -413,7 +434,7 @@ export function Reference({
             {step === 9 && current && (
                 <>
                     <h2>{current.title || 'Untitled scene'}</h2>
-                    <p>{current.summary || 'No summary yet.'}</p>
+                    <p className="whitespace-pre-wrap">{current.summary || 'No summary yet.'}</p>
                     <button className="link text-left" onClick={() => go(8)}>
                         Edit outline ↗
                     </button>
