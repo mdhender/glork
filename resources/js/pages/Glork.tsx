@@ -252,7 +252,9 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
             </header>
             {refreshFailed && (
                 <div className="row bg-amber-50 px-4 py-2 text-amber-900" role="alert">
-                    Could not refresh this project. Showing the last confirmed version.
+                    {project
+                        ? 'Could not refresh this project. Showing the last confirmed version.'
+                        : 'Could not refresh Projects. This list may be out of date.'}
                     <button className="link" onClick={refresh}>
                         Try again
                     </button>
@@ -454,7 +456,10 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                                 {new Date(saved.updated_at).toLocaleString()}
                                             </p>
                                         )}
-                                        <fieldset className="row justify-between" disabled={!!entry.pending}>
+                                        <fieldset
+                                            className="row justify-between"
+                                            disabled={!!entry.pending || refreshing}
+                                        >
                                             <button
                                                 className="outline-btn"
                                                 onClick={() => edit({ archived: !saved?.archived })}
@@ -462,6 +467,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                                 {saved?.archived ? 'Restore' : 'Archive'} project
                                             </button>
                                             <DeleteButton
+                                                key={saved?.version}
                                                 label="Delete project"
                                                 message={`Delete ${p.title} and all its planning material?`}
                                                 remove={() => void remove()}
@@ -487,6 +493,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
             ) : (
                 <main className="mx-auto w-full max-w-3xl overflow-auto px-5 py-10">
                     <h1>Projects</h1>
+                    {refreshing && <p role="status">Refreshing projects…</p>}
                     <LocalCopies projects={projects} />
                     <div className="row my-5">
                         <button className="tab" aria-current={!showArchive} onClick={() => setShowArchive(false)}>
@@ -496,7 +503,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                             Archived ({archived.length})
                         </button>
                     </div>
-                    <section className="paper grid divide-y">
+                    <section className="paper grid divide-y empty:hidden">
                         {(showArchive ? archived : active).map((item) => (
                             <div className="row justify-between py-3" key={item.id}>
                                 <Link
@@ -511,8 +518,8 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                 </Link>
                             </div>
                         ))}
-                        {showArchive && !archived.length && <p>No archived projects.</p>}
-                        {!showArchive && !active.length && (
+                        {!entry.refresh && showArchive && !archived.length && <p>No archived projects.</p>}
+                        {!entry.refresh && !showArchive && !active.length && (
                             <p>
                                 {archived.length
                                     ? 'No active projects. Open Archived to restore one, or create a new project.'

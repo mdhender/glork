@@ -183,6 +183,159 @@ test('failed history reads retain the latest recovered story and its write versi
     assert.equal(await premise.inputValue(), 'Third');
 });
 
+test('an obsolete history response cannot confirm a failed discard refresh', async (t) => {
+    const page = await project(t, 'Tide');
+    const url = page.url();
+    await page.getByText('Edit premise ↗').click();
+    const premise = page.getByLabel('One-sentence premise');
+    await premise.fill('Dawn');
+    await page.getByText(confirmed).waitFor();
+    await page.getByText('2. Brief synopsis').click();
+    await page.waitForURL(`${url}/steps/2`);
+
+    const held = Promise.withResolvers();
+    let reads = 0;
+    await page.route(`${url}/steps/1`, (route) => {
+        reads++;
+        if (reads === 1) return held.resolve(route);
+        if (reads === 2) return route.abort();
+        return route.continue();
+    });
+    await page.goBack();
+    const history = await held.promise;
+    const old = await history.fetch();
+    assert.equal((await old.json()).props.project.version, 2);
+    await page.route(
+        url,
+        async (route) => {
+            assert.equal((await (await route.fetch()).json()).version, 3);
+            await route.abort();
+        },
+        { times: 1 },
+    );
+    await premise.fill('Dusk');
+    await page.getByText('Retry').click();
+    await page.getByText(/previous save may have succeeded/).waitFor();
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByText('Discard edits').click();
+    await page.getByText(/could not refresh/i).waitFor();
+
+    await page.evaluate(() =>
+        document.addEventListener('inertia:finish', () => (window.historyFinished = true), { once: true }),
+    );
+    await history.fulfill({ response: old });
+    await page.waitForFunction(() => window.historyFinished);
+    assert.equal(await premise.inputValue(), 'Dawn');
+    assert.ok(await page.getByText('Using last confirmed version').isVisible());
+    await page.getByText('Try again').click();
+    await page.getByText(confirmed).waitFor();
+    assert.equal(await premise.inputValue(), 'Dusk');
+    const next = page.waitForResponse((r) => r.request().method() === 'PUT');
+    await premise.fill('Night');
+    assert.equal((await next).request().postDataJSON().version, 3);
+    assert.equal((await (await next).json()).version, 4);
+});
+
+test('a full reload establishes the baseline for older cached steps and recovery', async (t) => {
+    const page = await project(t, 'Beacon');
+    const url = page.url();
+    await page.goto(`${url}/steps/1`);
+    const premise = page.getByLabel('One-sentence premise');
+    await premise.fill('First');
+    await page.getByText(confirmed).waitFor();
+    await page.getByText('4. Short synopsis').click();
+    await page.waitForURL(`${url}/steps/4`);
+    await page.getByText('1. Story premise').click();
+    await premise.fill('Second');
+    await page.getByText(confirmed).waitFor();
+    await page.reload();
+    assert.equal(await premise.inputValue(), 'Second');
+    await page.route('**/steps/*', (route) => route.abort());
+    await page.goBack();
+    await page.getByText(/could not refresh/i).waitFor();
+    await page.getByLabel('Resolution').fill('Draft ending');
+    const failed = page.waitForEvent('requestfailed', (r) => r.url() === `${url}/steps/1`);
+    await page.goBack();
+    await failed;
+    await page.getByText(/could not refresh/i).waitFor();
+    assert.equal(await premise.inputValue(), 'Second');
+    await page.route(url, (route) => route.abort(), { times: 1 });
+    const next = page.waitForRequest((r) => r.method() === 'PUT');
+    await premise.fill('Third');
+    assert.equal((await next).postDataJSON().version, 3);
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByText('Discard edits').click();
+    await page.getByText(/could not refresh/i).waitFor();
+    const other = await page.context().newPage();
+    await other.goto(`${url}/settings`);
+    await other.getByRole('button', { name: 'Delete project' }).click();
+    await other.getByText('Confirm deletion').click();
+    await other.waitForURL('/');
+    await page.getByRole('link', { name: 'Projects' }).click();
+    const copy = await page.getByLabel('Unsaved work from Beacon').inputValue();
+    assert.ok(copy.includes('Second') && copy.includes('Draft ending'), copy);
+});
+
+test('a cached listing cannot declare a newly created project deleted', async (t) => {
+    const page = await project(t, 'Harbor');
+    const url = page.url();
+    await page.getByRole('button', { name: /^4 Short synopsis/ }).click();
+    await page.getByLabel('Resolution').fill('Still here');
+    await page.goBack();
+    await page.waitForURL(url);
+    await page.route(`${baseURL}/`, (route) => route.abort(), { times: 1 });
+    await page.goBack();
+    const copy = page.getByLabel('Unsaved work from Harbor');
+    assert.ok((await copy.inputValue()).includes('Still here'));
+    await page.getByText(/could not refresh projects/i).waitFor();
+    assert.equal(await page.getByText(/no longer available/).count(), 0);
+    assert.equal(await page.getByText('Discard local copy').count(), 0);
+    await page.getByText('Try again').click();
+    await page.getByRole('link', { name: 'Harbor', exact: true }).click();
+    await page.getByRole('button', { name: /^4 Short synopsis/ }).click();
+    assert.equal(await page.getByLabel('Resolution').inputValue(), 'Still here');
+});
+
+test('a settings refresh cannot authorize deletion of a newer project', async (t) => {
+    const page = await project(t, 'Breakwater');
+    const url = page.url();
+    await page.getByRole('button', { name: 'Project settings', exact: true }).click();
+    await page.waitForURL(`${url}/settings`);
+    await page.getByRole('button', { name: 'Plot' }).click();
+    await page.waitForURL(`${url}/steps/1`);
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await other.getByLabel('One-sentence premise').fill('Newer work');
+    await other.getByText(confirmed).waitFor();
+    const held = Promise.withResolvers();
+    await page.route(`${url}/settings`, (route) => held.resolve(route), { times: 1 });
+    await page.goBack();
+    const request = await held.promise;
+    const response = await request.fetch();
+    assert.equal((await response.json()).props.project.version, 2);
+    await page.getByText('Refreshing project…').waitFor();
+    const remove = page.getByRole('button', { name: 'Delete project' });
+    assert.ok(await remove.isDisabled());
+    await request.fulfill({ response });
+    await page.getByText(confirmed).waitFor();
+    assert.ok(await remove.isEnabled());
+
+    // A same-page visit can also deliver a new version after the dialog opens.
+    await other.getByLabel('One-sentence premise').fill('Another revision');
+    await other.getByText(confirmed).waitFor();
+    const visiting = Promise.withResolvers();
+    await page.route(`${url}/settings`, (route) => visiting.resolve(route), { times: 1 });
+    await page.getByRole('button', { name: 'Project settings', exact: true }).click();
+    const visit = await visiting.promise;
+    await remove.click();
+    const dialog = page.getByRole('dialog', { name: 'Delete project' });
+    await dialog.waitFor();
+    await visit.continue();
+    await dialog.waitFor({ state: 'hidden' });
+    await other.reload();
+    assert.equal(await other.getByLabel('One-sentence premise').inputValue(), 'Another revision');
+});
+
 test('recovery includes newer story reads alongside an older temporary draft', async (t) => {
     const page = await project(t, 'Lagoon');
     const url = page.url();

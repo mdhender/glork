@@ -109,9 +109,12 @@ func TestStorySnapshots(t *testing.T) {
 	data["version"], data["archived"] = 3, false
 	c.PutJSON(path, data).AssertOK()
 	data["version"] = 4
-	for _, bad := range []any{nil, 42, true, []string{"oops"}, map[string]string{}} {
-		data["first_turn"] = bad
-		c.PutJSON(path, data).AssertInvalid("first_turn")
+	for field := range story {
+		for _, bad := range []any{nil, 42, true, []string{"oops"}, map[string]string{}} {
+			data[field] = bad
+			c.PutJSON(path, data).AssertInvalid(field)
+		}
+		delete(data, field)
 	}
 	page := c.Get(path+"/steps/2").AssertProp("project.version", 4)
 	for field, text := range story {
