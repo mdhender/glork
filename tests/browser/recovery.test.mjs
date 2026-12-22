@@ -10,23 +10,30 @@ import { chromium } from 'playwright-core';
 const dir = mkdtempSync(join(tmpdir(), 'glork-'));
 let browser, server, baseURL;
 
+const confirmed = 'Steps 1–2, details and progress saved';
+const app = join(dir, 'glork');
+const env = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    DATABASE_URL: `sqlite:${dir}/test.sqlite`,
+    DB_WRITE_URL: `sqlite:${dir}/test.sqlite`,
+    DB_READ_HOSTS: '',
+    APP_URL: 'http://127.0.0.1',
+    APP_KEY: 'x'.repeat(32),
+};
+
 before(async () => {
-    const app = join(dir, 'glork');
-    const env = {
-        ...process.env,
-        DATABASE_URL: `sqlite:${dir}/test.sqlite`,
-        DB_WRITE_URL: `sqlite:${dir}/test.sqlite`,
-        DB_READ_HOSTS: '',
-        APP_URL: 'http://127.0.0.1',
-        APP_KEY: 'x'.repeat(32),
-    };
     execFileSync('go', ['build', '-o', app, '.']);
     execFileSync(app, ['migrate', '--force'], { env });
+    await start();
+    browser = await chromium.launch({ channel: 'chrome' });
+});
+
+async function start() {
     server = spawn(app, ['serve', '--host', '127.0.0.1', '--port', '0'], { env });
     const [banner] = await once(server.stderr, 'data', { signal: AbortSignal.timeout(10000) });
     baseURL = banner.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0];
-    browser = await chromium.launch({ channel: 'chrome' });
-});
+}
 
 after(async () => {
     await browser?.close();
@@ -64,6 +71,14 @@ test('deleted projects retain a copy of pending notes and drafts through history
     const url = page.url();
     await page.getByText('Edit premise ↗').click();
     await page.getByLabel('One-sentence premise').fill('Ice drift');
+    await page.getByText(confirmed).waitFor();
+    await page.getByText('4. Short synopsis').click();
+    await page.getByLabel('Resolution').fill('Temporary ending');
+    await page.getByText('2. Brief synopsis').click();
+    await page.waitForURL(`${url}/steps/2`);
+    await page.route(url, (route) => route.abort(), { times: 1 });
+    await page.getByLabel('Resolution').fill('  Unsent ending\n雪');
+    await page.getByText('Save not confirmed').waitFor();
     await page.getByText('Project settings', { exact: true }).first().click();
     await interruptNotes(page);
 
@@ -81,6 +96,8 @@ test('deleted projects retain a copy of pending notes and drafts through history
     const text = await copy.inputValue();
     assert.ok(text.includes('Unsent\nnotes'));
     assert.ok(text.includes('Ice drift'));
+    assert.ok(text.includes('  Unsent ending\n雪'));
+    assert.ok(text.includes('Temporary ending'));
     assert.equal(await copy.isEditable(), false);
     assert.equal((await other.request.get(url)).status(), 404);
     page.once('dialog', (dialog) => dialog.dismiss());
@@ -98,18 +115,18 @@ test('discard with a failed refresh keeps the acknowledged notes and version', a
     const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && r.ok());
     await notes.fill('Last acknowledged');
     const { version } = await (await saved).json();
-    await page.getByText('Project details and progress saved').waitFor();
+    await page.getByText(confirmed).waitFor();
     await interruptNotes(page);
     await page.route('**/settings', (route) => route.abort(), { times: 1 });
     page.once('dialog', (dialog) => dialog.accept());
     await page.getByText('Discard edits').click();
     await page.getByText(/could not refresh/i).waitFor();
     assert.equal(await notes.inputValue(), 'Last acknowledged');
-    assert.equal(await page.getByText('Project details and progress saved').count(), 0);
+    assert.equal(await page.getByText(confirmed).count(), 0);
     const next = page.waitForResponse((r) => r.request().method() === 'PUT');
     await notes.fill('Next edit');
     assert.equal((await (await next).json()).version, version + 1);
-    await page.getByText('Project details and progress saved').waitFor();
+    await page.getByText(confirmed).waitFor();
     await page.reload();
     assert.equal(await notes.inputValue(), 'Next edit');
 });
@@ -120,6 +137,7 @@ test('deletion locks the workspace until failure or confirmed removal', async (t
     await page.getByText('Edit premise ↗').click();
     const premise = page.getByLabel('One-sentence premise');
     await premise.fill('Before confirmation');
+    await page.getByText(confirmed).waitFor();
     for (const outcome of ['blocked', 'stale', 'deleted']) {
         await page.getByText('Project settings', { exact: true }).first().click();
         const held = Promise.withResolvers();
@@ -178,7 +196,7 @@ test('a lost acknowledgement and a concurrent edit never overwrite the stored ve
     await other.goto(`${url}/settings`);
     assert.equal(await other.getByLabel('Notes').inputValue(), 'Committed');
     await other.getByLabel('Notes').fill('Newer');
-    await other.getByText('Project details and progress saved').waitFor();
+    await other.getByText(confirmed).waitFor();
     const conflict = page.waitForResponse((r) => r.status() === 409);
     await notes.fill('Local');
     await conflict;
@@ -214,7 +232,7 @@ test('creation retry keeps the original title and distinguishes intentional dupl
     const other = await page.context().newPage();
     await other.goto(`/projects/${original.id}/settings`);
     await other.getByLabel('Notes').fill('Edited since creation');
-    await other.getByText('Project details and progress saved').waitFor();
+    await other.getByText(confirmed).waitFor();
     await page.getByRole('button', { name: 'Retry' }).click();
     await page.waitForURL(`/projects/${original.id}`);
     await page.getByText('Project settings', { exact: true }).first().click();
@@ -234,4 +252,159 @@ test('creation retry keeps the original title and distinguishes intentional dupl
     for (const id of ids) {
         assert.equal(await second.getByRole('link', { name: `Twin (#${id})` }).getAttribute('href'), `/projects/${id}`);
     }
+});
+
+function warnsOnExit(page) {
+    return page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+}
+
+test('story survives restart, phone reading, revision, archive and restore', async (t) => {
+    const page = await project(t, 'The Estuary');
+    const path = new URL(page.url()).pathname;
+    await page.getByText('Edit premise ↗').click();
+    const premise = page.getByLabel('One-sentence premise');
+    await premise.fill('  María ');
+    await page.getByText('Unsaved project changes').waitFor();
+    assert.ok(await warnsOnExit(page));
+    await page.getByText(confirmed).waitFor();
+    await page.keyboard.insertText('returns.');
+    await page.getByText('2 words', { exact: true }).waitFor();
+    await page.getByText('2. Brief synopsis').click();
+    await page.waitForURL(`${path}/steps/2`);
+    const parts = ['Flood.\n雪', 'The bridge falls.', '', 'A boat arrives.', 'Home.'];
+    const inputs = page.locator('main textarea');
+    for (const [i, part] of parts.entries()) await inputs.nth(i).fill(part);
+    await page.getByLabel('Brief synopsis status').selectOption('Complete');
+    await page.getByText(confirmed).waitFor();
+    assert.equal(await warnsOnExit(page), false);
+    await page.context().close();
+    server.kill();
+    await once(server, 'exit');
+    await start();
+
+    const phone = await listing(t);
+    await phone.setViewportSize({ width: 360, height: 800 });
+    await phone.goto(`${path}/steps/2`);
+    const sections = phone.locator('main textarea');
+    for (const [i, part] of parts.entries()) assert.equal(await sections.nth(i).inputValue(), part);
+    await phone.getByText('Read continuously').click();
+    assert.equal(
+        await phone.locator('main p.paper').textContent(),
+        'Flood.\n雪 The bridge falls. A boat arrives. Home.',
+    );
+    const reference = phone.getByRole('button', { name: /Reference/ });
+    await reference.click();
+    assert.equal(await phone.locator('.right-pane p').textContent(), '  María returns.');
+    await reference.click();
+    await phone.getByText('4. Short synopsis').click();
+    await sections.first().fill('Private short');
+    await phone.getByText('6. Extended synopsis').click();
+    await phone.waitForURL(`${path}/steps/6`);
+    await sections.last().fill('Private extended');
+    await phone.getByText('2. Brief synopsis').click();
+    await phone.waitForURL(`${path}/steps/2`);
+    const save = phone.waitForRequest((r) => r.method() === 'PUT');
+    await sections.first().fill('New flood');
+    await sections.nth(1).fill('');
+    assert.doesNotMatch((await save).postData(), /Private/);
+    await phone.getByText(confirmed).waitFor();
+    assert.ok(await warnsOnExit(phone));
+    assert.equal(await phone.getByLabel('Brief synopsis status').inputValue(), 'Complete');
+    await phone.getByText('4. Short synopsis').click();
+    await phone.getByText('Brief synopsis · New flood').waitFor();
+    assert.equal(await sections.first().inputValue(), 'Private short');
+    await phone.getByText('6. Extended synopsis').click();
+    await phone.waitForURL(`${path}/steps/6`);
+    assert.equal(await sections.last().inputValue(), 'Private extended');
+    await phone.reload();
+    assert.equal(await sections.last().inputValue(), '');
+    await phone.goto(`${path}/settings`);
+    for (const name of ['Archive project', 'Restore project']) {
+        await phone.getByRole('button', { name }).click();
+        await phone.getByText(confirmed).waitFor();
+        await phone.reload();
+    }
+    await phone.goto(`${path}/steps/2`);
+    assert.equal(await sections.nth(1).inputValue(), '');
+    assert.equal(await sections.last().inputValue(), 'Home.');
+    await phone.goto(`${path}/steps/1`);
+    assert.equal(await phone.getByLabel('One-sentence premise').inputValue(), '  María returns.');
+});
+
+test('late acknowledgement queues newer text and progress for the original project', async (t) => {
+    const other = await project(t, 'Island');
+    const page = await project(t, 'Channel');
+    const url = page.url();
+    await page.getByText('Edit synopsis ↗').click();
+    const held = Promise.withResolvers();
+    await page.route(url, (route) => held.resolve(route), { times: 1 });
+    const ending = page.getByLabel('Resolution');
+    await ending.fill('Early');
+    await page.getByText('Saving project…').waitFor();
+    const first = await held.promise;
+    const response = await first.fetch();
+    assert.equal((await response.json()).version, 2);
+    await ending.fill('Later\n');
+    await page.getByLabel('Brief synopsis status').selectOption('Skipped');
+    await page.getByLabel('Current project').selectOption({ label: 'Island' });
+    await page.waitForURL(other.url());
+    const next = page.waitForResponse(
+        (r) => r.request().method() === 'PUT' && r.url() === url && r.request().postDataJSON().version === 2,
+    );
+    await first.fulfill({ response });
+    const result = await (await next).json();
+    assert.equal(result.version, 3);
+    assert.equal(result.resolution, 'Later\n');
+    assert.equal(result.progress[1], 'Skipped');
+    await page.goBack();
+    assert.equal(await ending.inputValue(), 'Later\n');
+    await page.goForward();
+    await page.waitForURL(other.url());
+    await page.getByText('Edit synopsis ↗').click();
+    assert.equal(await ending.inputValue(), '');
+});
+
+test('retry, lost response, competing save and interrupted discard preserve exact story text', async (t) => {
+    const page = await project(t, 'Harbour');
+    const url = page.url();
+    await page.getByText('Edit synopsis ↗').click();
+    const field = page.getByLabel('Resolution');
+    const text = '  Dawn 🌅\n';
+    await page.route(url, (route) => route.abort(), { times: 1 });
+    await field.fill(text);
+    await page.getByText('Save not confirmed').waitFor();
+    assert.equal(await field.inputValue(), text);
+    const retry = page.waitForResponse((r) => r.url() === url && r.request().method() === 'PUT');
+    await page.getByText('Retry').click();
+    assert.equal((await (await retry).json()).version, 2);
+    await page.getByText(confirmed).waitFor();
+    await page.route(
+        url,
+        async (route) => {
+            assert.equal((await (await route.fetch()).json()).version, 3);
+            await route.abort();
+        },
+        { times: 1 },
+    );
+    await field.fill('Committed');
+    await page.getByText('Retry').click();
+    await page.getByText(/previous save may have succeeded/).waitFor();
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    assert.equal(await other.getByLabel('Resolution').inputValue(), 'Committed');
+    await other.getByLabel('Resolution').fill('Elsewhere');
+    await other.getByText(confirmed).waitFor();
+    const conflict = page.waitForResponse((r) => r.status() === 409);
+    await field.fill('Local\n ');
+    await conflict;
+    await page.getByText('Save failed').waitFor();
+    assert.equal(await field.inputValue(), 'Local\n ');
+    await page.route(page.url(), (route) => route.abort(), { times: 1 });
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByText('Discard edits').click();
+    await page.getByText(/could not refresh/i).waitFor();
+    assert.equal(await field.inputValue(), text);
+    await page.getByText('Try again').click();
+    await page.getByText(confirmed).waitFor();
+    assert.equal(await field.inputValue(), 'Elsewhere');
 });

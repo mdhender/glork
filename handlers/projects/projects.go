@@ -96,14 +96,20 @@ func Store(r *web.Request) *web.Response {
 }
 
 type editProject struct {
-	Title       string   `json:"title"`
-	Author      string   `json:"author"`
-	Genre       string   `json:"genre"`
-	TargetWords *int64   `json:"target_words"`
-	Notes       string   `json:"notes"`
-	Archived    *bool    `json:"archived"`
-	Progress    []string `json:"progress"`
-	Version     int64    `json:"version"`
+	Title            string                       `json:"title"`
+	Author           string                       `json:"author"`
+	Genre            string                       `json:"genre"`
+	TargetWords      *int64                       `json:"target_words"`
+	Notes            string                       `json:"notes"`
+	Premise          validation.Sometimes[string] `json:"premise"`
+	InitialSituation validation.Sometimes[string] `json:"initial_situation"`
+	FirstTurn        validation.Sometimes[string] `json:"first_turn"`
+	SecondTurn       validation.Sometimes[string] `json:"second_turn"`
+	ThirdTurn        validation.Sometimes[string] `json:"third_turn"`
+	Resolution       validation.Sometimes[string] `json:"resolution"`
+	Archived         *bool                        `json:"archived"`
+	Progress         []string                     `json:"progress"`
+	Version          int64                        `json:"version"`
 }
 
 func (f *editProject) Rules() validation.Rules {
@@ -127,6 +133,8 @@ func Update(r *web.Request) *web.Response {
 	}
 	count, err := model.Query[models.Project]().WhereEq("id", id).WhereEq("version", f.Version).Update(r, db.Values{
 		"title": f.Title, "author": f.Author, "genre": f.Genre, "target_words": f.TargetWords, "notes": f.Notes,
+		"premise": f.Premise, "initial_situation": f.InitialSituation, "first_turn": f.FirstTurn,
+		"second_turn": f.SecondTurn, "third_turn": f.ThirdTurn, "resolution": f.Resolution,
 		"archived": *f.Archived, "progress": db.NewJSON(f.Progress), "version": f.Version + 1,
 	})
 	if err != nil {

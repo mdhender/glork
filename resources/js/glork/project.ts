@@ -13,9 +13,9 @@ export const steps = [
 export const subjects = { Overview: [0], Plot: [1, 2, 4, 6], Characters: [3, 5, 7], Scenes: [8, 9], Handoff: [10] };
 export const sections = [
     'Initial situation',
-    'First turning point',
-    'Second turning point',
-    'Third turning point',
+    'First major turning point',
+    'Second major turning point',
+    'Third major turning point',
     'Resolution',
 ];
 export const statuses = ['Not started', 'In progress', 'Complete', 'Skipped'];
@@ -53,6 +53,12 @@ export function scene(id: string) {
 export type Scene = ReturnType<typeof scene>;
 export type Summary = { id: number; title: string; archived: boolean; version: number };
 export type SavedProject = Summary & {
+    premise: string;
+    initial_situation: string;
+    first_turn: string;
+    second_turn: string;
+    third_turn: string;
+    resolution: string;
     author: string;
     genre: string;
     target_words: number | null;
@@ -64,6 +70,8 @@ export type SavedProject = Summary & {
 export function fields(p: SavedProject) {
     return {
         title: p.title,
+        premise: p.premise,
+        brief: [p.initial_situation, p.first_turn, p.second_turn, p.third_turn, p.resolution],
         archived: p.archived,
         progress: p.progress,
         metadata: {
@@ -77,17 +85,19 @@ export function fields(p: SavedProject) {
 export type Fields = ReturnType<typeof fields>;
 export function draft() {
     return {
-        premise: '',
-        plot: { 2: sections.map(() => ''), 4: sections.map(() => ''), 6: sections.map(() => '') } as Record<
-            number,
-            string[]
-        >,
+        plot: { 4: sections.map(() => ''), 6: sections.map(() => '') } as Record<number, string[]>,
         characters: [] as Character[],
         scenes: [] as Scene[],
     };
 }
 export type Draft = ReturnType<typeof draft>;
 export type Project = Fields & Draft;
+export function plotParts(p: Project, step: number) {
+    return step === 2 ? p.brief : p.plot[step];
+}
+export function synopsis(parts: string[]) {
+    return parts.filter(Boolean).join(' ');
+}
 export type EditorProps = {
     p: Project;
     update: (change: Partial<Draft>) => void;

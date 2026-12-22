@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, router, useHttp } from '@inertiajs/react';
-import { statuses, steps, subjects, type Summary, type SavedProject, type EditorProps } from '../glork/project';
+import {
+    statuses,
+    steps,
+    subjects,
+    synopsis,
+    type Summary,
+    type SavedProject,
+    type EditorProps,
+} from '../glork/project';
 import { LocalCopies, WorkspaceLayout, useProject } from '../glork/Workspace';
 import { Plot, Characters, Scenes, Reference, Handoff } from '../glork/Editors';
 import { CreateButton, DeleteButton } from '../glork/Dialogs';
@@ -37,6 +45,15 @@ function Overview(props: EditorProps) {
                 </div>
                 <p className="mt-3 font-serif text-xl leading-relaxed italic whitespace-pre-wrap">
                     {p.premise || 'What’s at stake in your story?'}
+                </p>
+                <div className="row mt-5 justify-between border-t pt-4">
+                    <h2 className="kicker">Brief synopsis</h2>
+                    <button className="link" onClick={() => go(2)}>
+                        Edit synopsis ↗
+                    </button>
+                </div>
+                <p className="mt-3 font-serif leading-relaxed whitespace-pre-wrap">
+                    {synopsis(p.brief) || 'How does the story unfold and end?'}
                 </p>
             </section>
             <section className="paper">
@@ -217,17 +234,21 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                 >
                     {p &&
                         deleteStatus === undefined &&
-                        (entry.error
-                            ? 'Save not confirmed'
-                            : entry.saving
-                              ? 'Saving project…'
-                              : entry.pending
-                                ? 'Unsaved project changes'
-                                : refreshing
-                                  ? 'Refreshing project…'
-                                  : refreshFailed
-                                    ? 'Using last confirmed version'
-                                    : 'Project details and progress saved')}
+                        (entry.missing
+                            ? 'Local copy only'
+                            : entry.error
+                              ? entry.error.uncertain
+                                  ? 'Save not confirmed'
+                                  : 'Save failed'
+                              : entry.saving
+                                ? 'Saving project…'
+                                : entry.pending
+                                  ? 'Unsaved project changes'
+                                  : refreshing
+                                    ? 'Refreshing project…'
+                                    : refreshFailed
+                                      ? 'Using last confirmed version'
+                                      : 'Steps 1–2, details and progress saved')}
                 </span>
                 <CreateButton
                     title="New project"
@@ -263,14 +284,18 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
             )}
             {entry.error && (
                 <div className="row bg-red-50 px-4 py-2 text-red-900" role="alert">
-                    {entry.error}
+                    {entry.error.message}
                     <button className="link" onClick={() => edit({})}>
                         Retry
                     </button>
                     <button
                         className="danger"
                         onClick={() => {
-                            if (window.confirm('Discard unsaved project details and progress?')) {
+                            if (
+                                window.confirm(
+                                    'Discard local changes to the premise, brief synopsis, project details and progress? Glork will reload the server copy. Temporary drafts in Steps 3–9 will stay in this tab.',
+                                )
+                            ) {
                                 discard();
                                 refreshProject();
                             }
@@ -376,10 +401,10 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                     </div>
                                     {step > 0 && <Progress {...props} />}
                                 </div>
-                                {((step > 0 && step < 10) || entry.draft) && (
+                                {((step >= 3 && step < 10) || entry.draft) && (
                                     <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                                        Draft content is temporary and will be lost on reload. Only project details and
-                                        step progress are saved.
+                                        Drafts in Steps 3–9 are temporary. Reloading or closing this tab will erase
+                                        them.
                                     </p>
                                 )}
                                 {group && group.length > 1 && (

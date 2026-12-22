@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { CreateButton, DeleteButton } from './Dialogs';
 import {
     sections,
+    plotParts,
+    synopsis,
     steps,
     worksheet,
     profile,
@@ -39,7 +41,7 @@ function Writing({
     );
 }
 
-export function Plot({ p, step, update }: EditorProps) {
+export function Plot({ p, step, update, edit }: EditorProps) {
     const [reading, read] = useState(false);
     if (step === 1)
         return (
@@ -47,14 +49,14 @@ export function Plot({ p, step, update }: EditorProps) {
                 <Writing
                     label="One-sentence premise"
                     text={p.premise}
-                    change={(premise) => update({ premise })}
+                    change={(premise) => edit({ premise })}
                     rows={5}
                 />
                 <p className="muted">Aim for about 15 words. Keep the central conflict and stakes in view.</p>
             </section>
         );
-    const parts = p.plot[step];
-    const continuous = parts.filter(Boolean).join(step === 2 ? ' ' : '\n\n');
+    const parts = plotParts(p, step);
+    const continuous = step === 2 ? synopsis(parts) : parts.filter(Boolean).join('\n\n');
     return (
         <>
             <div className="row justify-between">
@@ -79,14 +81,18 @@ export function Plot({ p, step, update }: EditorProps) {
                     <section key={label} className="paper">
                         {step > 2 && (
                             <p className="muted mb-3 whitespace-pre-wrap border-l-2 border-teal-600 pl-3">
-                                {steps[step - 3]} · {p.plot[step - 2][i] || 'No text yet'}
+                                {steps[step - 3]} · {plotParts(p, step - 2)[i] || 'No text yet'}
                             </p>
                         )}
                         <Writing
                             label={label}
                             rows={step === 2 ? 2 : 6}
                             text={parts[i]}
-                            change={(text) => update({ plot: { ...p.plot, [step]: parts.with(i, text) } })}
+                            change={(text) => {
+                                const next = parts.with(i, text);
+                                if (step === 2) edit({ brief: next });
+                                else update({ plot: { ...p.plot, [step]: next } });
+                            }}
                         />
                     </section>
                 ))
@@ -414,7 +420,7 @@ export function Reference({
                     {sections.map((label, i) => (
                         <div key={label}>
                             <strong>{label}</strong>
-                            <p className="mt-1 whitespace-pre-wrap">{p.plot[source][i] || 'No text yet.'}</p>
+                            <p className="mt-1 whitespace-pre-wrap">{plotParts(p, source)[i] || 'No text yet.'}</p>
                         </div>
                     ))}
                 </>
@@ -448,12 +454,6 @@ export function Reference({
                     <button className="link text-left" onClick={() => go(8)}>
                         {p.scenes.length} scenes ↗
                     </button>
-                </div>
-            )}
-            {step > 0 && step < 10 && (
-                <div className="border-t pt-5">
-                    <h2 className="kicker mb-2">Revision history</h2>
-                    <p className="muted">This demo keeps only the current text until you reload.</p>
                 </div>
             )}
         </div>

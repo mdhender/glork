@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.laravel.com/db"
+
 	"app/database/factories"
 	"app/tests"
 )
@@ -77,6 +79,53 @@ func TestProjectWorkspace(t *testing.T) {
 	data["version"] = 2
 	c.PutJSON(path, data).AssertOK()
 	c.Get(path).AssertProp("project.target_words", nil)
+}
+
+func TestStorySnapshots(t *testing.T) {
+	c := tests.New(t)
+	p := c.Create(factories.Project)
+	other := c.Create(factories.Project)
+	path := fmt.Sprintf("/projects/%d", p.ID)
+	data := map[string]any{"title": p.Title, "version": 1, "progress": p.Progress.V, "archived": false}
+	story := db.Values{"premise": "  雪 falls 🐦 ", "initial_situation": "A\nB\n", "first_turn": "First", "second_turn": "", "third_turn": "\tThird", "resolution": "Fin.\n"}
+	fresh := c.Get(path)
+	for field, text := range story {
+		fresh.AssertProp("project."+field, "")
+		data[field] = text
+	}
+	c.Travel(time.Hour)
+	c.PutJSON(path, data).AssertOK()
+	c.Refresh(&p)
+	if !p.UpdatedAt.After(p.CreatedAt) {
+		t.Fatal("story edit did not update modification time")
+	}
+	c.PutJSON(path, data).AssertStatus(409)
+	c.DeleteJSON(path, map[string]int{"version": 1}).AssertStatus(409)
+	for field := range story {
+		delete(data, field)
+	}
+	data["version"], data["archived"] = 2, true
+	c.PutJSON(path, data).AssertOK()
+	data["version"], data["archived"] = 3, false
+	c.PutJSON(path, data).AssertOK()
+	data["version"] = 4
+	for _, bad := range []any{nil, 42, true, []string{"oops"}, map[string]string{}} {
+		data["first_turn"] = bad
+		c.PutJSON(path, data).AssertInvalid("first_turn")
+	}
+	page := c.Get(path+"/steps/2").AssertProp("project.version", 4)
+	for field, text := range story {
+		page.AssertProp("project."+field, text)
+	}
+	data["first_turn"] = ""
+	c.PutJSON(path, data).AssertOK()
+	story["first_turn"], story["id"], story["version"] = "", p.ID, 5
+	c.AssertDatabaseHas("projects", story)
+	data["version"], data["title"], data["premise"] = 1, other.Title, "Another"
+	c.PutJSON(fmt.Sprintf("/projects/%d", other.ID), data).AssertOK()
+	c.DeleteJSON(path, map[string]int{"version": 5}).AssertNoContent()
+	c.AssertDatabaseCount("projects", 1)
+	c.AssertDatabaseHas("projects", db.Values{"id": other.ID, "premise": "Another", "resolution": ""})
 }
 
 func TestInvalidProjectEdits(t *testing.T) {

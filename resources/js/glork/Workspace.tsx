@@ -6,7 +6,7 @@ type Entry = {
     draft?: Draft;
     saved?: SavedProject;
     pending?: Fields;
-    error?: string;
+    error?: { message: string; uncertain: boolean };
     missing?: boolean;
     saving?: boolean;
     deletion?: 'pending' | 'deleted' | { version: number; status: number };
@@ -57,12 +57,16 @@ export function WorkspaceLayout({ children }: { children: ReactNode }) {
     );
 }
 
-function recoveryText({ pending, draft }: Entry) {
+function recoveryText({ pending, draft, saved }: Entry) {
     const lines: string[] = [];
     function add(label: string, value: string) {
         if (value) lines.push(`${label}: ${value}`);
     }
-    if (draft) add('Premise', draft.premise);
+    const story = pending ?? (saved && fields(saved));
+    if (story) {
+        add('Premise', story.premise);
+        story.brief.forEach((text, i) => add(`Brief synopsis · ${sections[i]}`, text));
+    }
     if (pending) {
         add('Working title', pending.title);
         for (const [name, value] of Object.entries(pending.metadata)) add(name, value);
@@ -132,10 +136,14 @@ function Autosave({
     const request = useHttp<{}, SavedProject>();
     const save = useEffectEvent(async () => {
         const { id, version } = saved;
-        const { metadata, title, archived, progress } = pending;
+        const { metadata, title, archived, progress, premise, brief } = pending;
         const target = metadata['Target words'].trim();
-        function fail(error: string) {
-            change(id, (e) => ({ ...e, saving: false, error: e.pending === pending ? error : undefined }));
+        function fail(message: string, uncertain = false) {
+            change(id, (e) => ({
+                ...e,
+                saving: false,
+                error: e.pending === pending ? { message, uncertain } : undefined,
+            }));
         }
         if (!title.trim()) return fail('Enter a working title.');
         if (target && (!/^\d+$/.test(target) || !Number.isSafeInteger(Number(target))))
@@ -144,6 +152,12 @@ function Autosave({
         request.transform(() => ({
             version,
             title,
+            premise,
+            initial_situation: brief[0],
+            first_turn: brief[1],
+            second_turn: brief[2],
+            third_turn: brief[3],
+            resolution: brief[4],
             archived,
             progress,
             author: metadata.Author,
@@ -151,19 +165,20 @@ function Autosave({
             notes: metadata.Notes,
             target_words: target ? Number(target) : null,
         }));
-        let message = 'Could not confirm the save. Check your connection and retry.';
-        let missing = false;
+        const unconfirmed = 'Could not confirm the save. Check your connection and retry.';
+        let status = 0;
+        let validationError: string | undefined;
         try {
             const result = await request.put(`/projects/${id}`, {
-                onError: (errors) => fail(String(Object.values(errors)[0])),
+                onError: (errors) => {
+                    validationError = String(Object.values(errors)[0]);
+                },
                 onHttpException: (response) => {
-                    missing = response.status === 404;
-                    if (response.status === 409)
-                        message =
-                            'A newer version exists. Your previous save may have succeeded. Copy your edits before loading the latest version.';
+                    status = response.status;
                 },
             });
-            if (!result) return;
+            if (validationError) return fail(validationError);
+            if (result?.id !== id || result.version !== version + 1) return fail(unconfirmed, true);
             // A newer edit must use the acknowledged version, not the one we just sent.
             change(id, (e) => ({
                 ...e,
@@ -172,11 +187,15 @@ function Autosave({
                 pending: e.pending === pending ? undefined : e.pending,
             }));
         } catch {
-            if (missing) {
+            if (status === 404) {
                 change(id, (e) => ({ ...e, saving: false, missing: true }));
                 return;
             }
-            fail(message);
+            if (status === 409)
+                return fail(
+                    'A newer version exists. Your previous save may have succeeded. Copy your edits before loading the latest version.',
+                );
+            fail(unconfirmed, true);
         }
     });
     useEffect(() => {
