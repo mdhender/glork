@@ -1,11 +1,12 @@
 import { router, useHttp } from '@inertiajs/react';
-import { createContext, useContext, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { draft, fields, sections, steps, type Draft, type Fields, type SavedProject, type Summary } from './project';
 
 type Entry = {
     draft?: Draft;
     saved?: SavedProject;
-    pending?: Fields;
+    pending?: Fields & { base: SavedProject };
+    refresh?: symbol | 'failed';
     error?: { message: string; uncertain: boolean };
     missing?: boolean;
     saving?: boolean;
@@ -15,10 +16,23 @@ type Entries = Record<number, Entry>;
 type Change = (id: number, apply: (entry: Entry) => Entry) => void;
 const Workspace = createContext<{ entries: Entries; change: Change } | null>(null);
 
+function refreshProject(id: number, change: Change) {
+    const request = Symbol();
+    change(id, (e) => ({ ...e, refresh: request }));
+    router.reload({
+        onNetworkError: () => false,
+        // A successful read or save clears the token before this callback runs.
+        onFinish: () => change(id, (e) => (e.refresh === request ? { ...e, refresh: 'failed' } : e)),
+    });
+}
+
 // Both Glork and Error must keep this provider mounted across Inertia visits.
 export function WorkspaceLayout({ children }: { children: ReactNode }) {
     const [entries, setEntries] = useState<Entries>({});
-    const change: Change = (id, apply) => setEntries((all) => ({ ...all, [id]: apply(all[id] ?? {}) }));
+    const change = useCallback<Change>(
+        (id, apply) => setEntries((all) => ({ ...all, [id]: apply(all[id] ?? {}) })),
+        [],
+    );
     const dirty = Object.values(entries).some((e) => e.draft || e.pending);
     useEffect(() => {
         if (!dirty) return;
@@ -29,24 +43,35 @@ export function WorkspaceLayout({ children }: { children: ReactNode }) {
         window.addEventListener('beforeunload', warn);
         return () => window.removeEventListener('beforeunload', warn);
     }, [dirty]);
-    useEffect(
-        () =>
-            router.on('navigate', (e) => {
-                if (e.detail.type === 'history') router.reload();
-            }),
-        [],
-    );
+    useEffect(() => {
+        const stopRead = router.on('success', ({ detail }) => {
+            const project = detail.page.props.project as SavedProject | undefined;
+            if (!project) return;
+            change(project.id, (e) =>
+                e.saved && e.saved.version > project.version ? e : { ...e, saved: project, refresh: undefined },
+            );
+        });
+        const stopHistory = router.on('navigate', ({ detail }) => {
+            if (detail.type !== 'history') return;
+            const project = detail.page.props.project as SavedProject | undefined;
+            if (project) refreshProject(project.id, change);
+            else router.reload();
+        });
+        return () => {
+            stopRead();
+            stopHistory();
+        };
+    }, [change]);
     return (
         <Workspace.Provider value={{ entries, change }}>
             {children}
             {Object.values(entries).map(
-                ({ pending, saved, error, saving, missing }) =>
+                ({ pending, error, saving, missing }) =>
                     pending &&
-                    !missing &&
-                    saved && (
+                    !missing && (
                         <Autosave
-                            key={saved.id}
-                            saved={saved}
+                            key={pending.base.id}
+                            saved={pending.base}
                             pending={pending}
                             paused={!!error || !!saving}
                             change={change}
@@ -182,9 +207,10 @@ function Autosave({
             // A newer edit must use the acknowledged version, not the one we just sent.
             change(id, (e) => ({
                 ...e,
-                saved: result,
+                saved: e.saved && e.saved.version > result.version ? e.saved : result,
+                refresh: undefined,
                 saving: false,
-                pending: e.pending === pending ? undefined : e.pending,
+                pending: e.pending && e.pending !== pending ? { ...e.pending, base: result } : undefined,
             }));
         } catch {
             if (status === 404) {
@@ -213,20 +239,28 @@ export function useProject(project: SavedProject | null) {
     const { entries, change } = useContext(Workspace)!;
     const id = project?.id ?? 0;
     const entry = entries[id] ?? {};
-    const saved =
-        entry.saved && (entry.pending || entry.saved.version > (project?.version ?? 0)) ? entry.saved : project;
+    const saved = entry.saved && entry.saved.version >= (project?.version ?? 0) ? entry.saved : project;
     const values = entry.pending ?? (saved && fields(saved));
     const p = values && { ...values, ...(entry.draft ?? draft()) };
     function edit(changeSet: Partial<Fields>) {
         if (!saved || !values) return;
-        change(id, (e) => ({ ...e, saved, pending: { ...values, ...changeSet }, error: undefined }));
-    }
-    function update(changeSet: Partial<Draft>) {
+        // A read can advance the recovery copy, but only our own save can advance a pending edit's base.
         change(id, (e) => ({
             ...e,
-            saved: e.saved ?? saved ?? undefined,
-            draft: { ...(e.draft ?? draft()), ...changeSet },
+            saved,
+            pending: { ...values, ...changeSet, base: e.pending?.base ?? saved },
+            error: undefined,
         }));
+    }
+    function update(changeSet: Partial<Draft>) {
+        change(id, (e) => {
+            const next = { ...(e.draft ?? draft()), ...changeSet };
+            const hasWork =
+                next.characters.length ||
+                next.scenes.length ||
+                Object.values(next.plot).some((parts) => parts.some(Boolean));
+            return { ...e, saved: saved ?? undefined, draft: hasWork ? next : undefined };
+        });
     }
     return {
         p,
@@ -235,6 +269,7 @@ export function useProject(project: SavedProject | null) {
         update,
         entry,
         entries,
+        refresh: () => refreshProject(id, change),
         discard: () => change(id, (e) => ({ saved: e.saved, draft: e.draft })),
         setDeletion: (deletion: Entry['deletion']) =>
             change(id, (e) => (deletion === 'deleted' ? { deletion } : { ...e, deletion })),

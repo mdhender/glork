@@ -86,7 +86,7 @@ function Overview(props: EditorProps) {
 type Props = { projects: Summary[]; archived: Summary[]; project: SavedProject | null; step: number };
 
 export default function Glork({ projects: listed, archived: hidden, project, step }: Props) {
-    const { p, saved, entry, entries, update, edit, discard, setDeletion } = useProject(project);
+    const { p, saved, entry, entries, update, edit, discard, refresh, setDeletion } = useProject(project);
     const id = project?.id;
     const projects = [...listed, ...hidden].map((item) => {
         const latest = entries[item.id]?.saved;
@@ -103,24 +103,8 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
     const create = useHttp<{ title: string }, SavedProject>({ title: '' });
     const deletion = useHttp<{ version: number }>({ version: 0 });
     const deleteError = typeof entry.deletion === 'object' ? entry.deletion : undefined;
-    const [refreshing, setRefreshing] = useState(false);
-    const [failedVersion, setFailedVersion] = useState<number>();
-    const refreshFailed = failedVersion !== undefined && failedVersion === saved?.version && !entry.pending;
-    function refreshProject() {
-        setRefreshing(true);
-        setFailedVersion(undefined);
-        let confirmed = false;
-        router.reload({
-            onSuccess: () => {
-                confirmed = true;
-            },
-            onNetworkError: () => false,
-            onFinish: () => {
-                setRefreshing(false);
-                if (!confirmed) setFailedVersion(saved?.version);
-            },
-        });
-    }
+    const refreshing = typeof entry.refresh === 'symbol';
+    const refreshFailed = entry.refresh === 'failed' && !entry.pending;
     const deleteStatus =
         deleteError && deleteError.version === saved?.version && !entry.pending ? deleteError.status : undefined;
     const [showArchive, setShowArchive] = useState(false);
@@ -269,7 +253,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
             {refreshFailed && (
                 <div className="row bg-amber-50 px-4 py-2 text-amber-900" role="alert">
                     Could not refresh this project. Showing the last confirmed version.
-                    <button className="link" onClick={refreshProject}>
+                    <button className="link" onClick={refresh}>
                         Try again
                     </button>
                 </div>
@@ -297,7 +281,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                 )
                             ) {
                                 discard();
-                                refreshProject();
+                                refresh();
                             }
                         }}
                     >

@@ -15,8 +15,9 @@ import {
     type EditorProps,
 } from './project';
 
-function count(text: string) {
-    return text.match(/\S+/g)?.length ?? 0;
+function wordCount(text: string) {
+    const count = text.match(/\S+/g)?.length ?? 0;
+    return `${count} ${count === 1 ? 'word' : 'words'}`;
 }
 
 function Writing({
@@ -36,7 +37,7 @@ function Writing({
                 {label}
                 <textarea rows={rows} value={text} onChange={(e) => change(e.target.value)} />
             </label>
-            <div className="muted text-right">{count(text)} words</div>
+            <div className="muted text-right">{wordCount(text)}</div>
         </div>
     );
 }
@@ -61,7 +62,7 @@ export function Plot({ p, step, update, edit }: EditorProps) {
         <>
             <div className="row justify-between">
                 <span className="muted">
-                    {count(continuous)} words ·{' '}
+                    {wordCount(continuous)} ·{' '}
                     {step === 2
                         ? 'Aim for a sentence per section, including the ending.'
                         : step === 4
