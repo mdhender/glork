@@ -1,7 +1,10 @@
 package projects
 
 import (
+	"context"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
@@ -10,6 +13,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/models"
 )
 
@@ -39,14 +43,29 @@ func Show(r *web.Request) *web.Response {
 func Edit(r *web.Request) *web.Response { return workspace(r, -1) }
 
 func workspace(r *web.Request, step int64) *web.Response {
-	p, err := model.FromRoute[models.Project](r)
+	id, err := r.PathInt("project")
 	if err != nil {
 		return web.Fail(err)
 	}
-	return render(r, &p, step)
+	var response *web.Response
+	err = db.Transaction(r, func(ctx context.Context) error {
+		p, err := model.Find[models.Project](ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := p.LoadCharacters(ctx); err != nil {
+			return err
+		}
+		response = render(ctx, &p, step)
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	return response
 }
 
-func render(r *web.Request, p *models.Project, step int64) *web.Response {
+func render(r context.Context, p *models.Project, step int64) *web.Response {
 	items, err := db.Table("projects").Select("id", "title", "archived", "version").
 		OrderByDesc("updated_at").OrderByDesc("id").Get[summary](r)
 	if err != nil {
@@ -86,7 +105,15 @@ func Store(r *web.Request) *web.Response {
 		if f.CreationID == nil || !db.IsUniqueViolation(err) {
 			return web.Fail(err)
 		}
-		existing, err := model.Query[models.Project]().WhereEq("creation_id", *f.CreationID).First(r)
+		var existing models.Project
+		err := db.Transaction(r, func(ctx context.Context) error {
+			var err error
+			existing, err = model.Query[models.Project]().WhereEq("creation_id", *f.CreationID).First(ctx)
+			if err != nil {
+				return err
+			}
+			return existing.LoadCharacters(ctx)
+		})
 		if err != nil {
 			return web.Fail(err)
 		}
@@ -97,10 +124,10 @@ func Store(r *web.Request) *web.Response {
 
 type editProject struct {
 	Title            string                       `json:"title"`
-	Author           string                       `json:"author"`
-	Genre            string                       `json:"genre"`
-	TargetWords      *int64                       `json:"target_words"`
-	Notes            string                       `json:"notes"`
+	Author           validation.Sometimes[string] `json:"author"`
+	Genre            validation.Sometimes[string] `json:"genre"`
+	TargetWords      validation.Sometimes[*int64] `json:"target_words"`
+	Notes            validation.Sometimes[string] `json:"notes"`
 	Premise          validation.Sometimes[string] `json:"premise"`
 	InitialSituation validation.Sometimes[string] `json:"initial_situation"`
 	FirstTurn        validation.Sometimes[string] `json:"first_turn"`
@@ -110,6 +137,7 @@ type editProject struct {
 	Archived         *bool                        `json:"archived"`
 	Progress         []string                     `json:"progress"`
 	Version          int64                        `json:"version"`
+	CharacterChanges validation.Sometimes[any]    `json:"character_changes"`
 }
 
 func (f *editProject) Rules() validation.Rules {
@@ -131,26 +159,69 @@ func Update(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	count, err := model.Query[models.Project]().WhereEq("id", id).WhereEq("version", f.Version).Update(r, db.Values{
+	changes, invalid := characterChanges(f.CharacterChanges)
+	if invalid != nil {
+		return invalid
+	}
+	p, err := actions.SaveProject(r, id, f.Version, db.Values{
 		"title": f.Title, "author": f.Author, "genre": f.Genre, "target_words": f.TargetWords, "notes": f.Notes,
 		"premise": f.Premise, "initial_situation": f.InitialSituation, "first_turn": f.FirstTurn,
 		"second_turn": f.SecondTurn, "third_turn": f.ThirdTurn, "resolution": f.Resolution,
-		"archived": *f.Archived, "progress": db.NewJSON(f.Progress), "version": f.Version + 1,
-	})
+		"archived": *f.Archived, "progress": db.NewJSON(f.Progress),
+	}, changes)
 	if err != nil {
 		return web.Fail(err)
-	}
-	if count == 0 {
-		return writeConflict(r, id)
-	}
-	p, err := model.Find[models.Project](r, id)
-	if err != nil {
-		return web.Fail(err)
-	}
-	if p.Version != f.Version+1 {
-		return web.Abort(http.StatusConflict)
 	}
 	return web.JSON(p)
+}
+
+// Check the JSON types before Laravel can coerce form-style booleans or indexed objects.
+func characterChanges(input validation.Sometimes[any]) ([]actions.CharacterChange, *web.Response) {
+	if !input.Present {
+		return nil, nil
+	}
+	items, ok := input.Value.([]any)
+	if !ok {
+		return nil, web.Invalid("character_changes", "Expected a list of character changes.")
+	}
+	seen := make(map[string]bool)
+	changes := make([]actions.CharacterChange, 0, len(items))
+	for i, item := range items {
+		key := fmt.Sprintf("character_changes.%d", i)
+		data, _ := item.(map[string]any)
+		id, _ := data["id"].(string)
+		if !actions.ValidCharacterID(id) || seen[id] {
+			return nil, web.Invalid(key+".id", "Expected a distinct lowercase UUID.")
+		}
+		seen[id] = true
+		create, ok := data["create"].(bool)
+		if !ok {
+			return nil, web.Invalid(key+".create", "Expected a boolean.")
+		}
+		fields := db.Values{}
+		for field, value := range data {
+			switch field {
+			case "id", "create":
+				continue
+			case "name", "role", "arc_summary", "motivation", "objective", "opposition", "transformation", "personal_synopsis":
+				text, ok := value.(string)
+				if !ok {
+					return nil, web.Invalid(key+"."+field, "Expected text.")
+				}
+				fields[field] = text
+			default:
+				return nil, web.Invalid(key, "Unknown worksheet field.")
+			}
+		}
+		if name, sent := fields["name"].(string); (create || sent) && strings.TrimSpace(name) == "" {
+			return nil, web.Invalid(key+".name", "A character name is required.")
+		}
+		if len(fields) == 0 {
+			return nil, web.Invalid(key, "Expected a worksheet field.")
+		}
+		changes = append(changes, actions.CharacterChange{ID: id, Create: create, Fields: fields})
+	}
+	return changes, nil
 }
 
 type deletion struct {
@@ -171,18 +242,7 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if count == 0 {
-		return writeConflict(r, id)
+		return web.Fail(actions.ProjectConflict(r, id))
 	}
 	return web.NoContent()
-}
-
-func writeConflict(r *web.Request, id int64) *web.Response {
-	exists, err := model.Query[models.Project]().WhereEq("id", id).Exists(r)
-	if err != nil {
-		return web.Fail(err)
-	}
-	if !exists {
-		return web.Abort(http.StatusNotFound)
-	}
-	return web.Abort(http.StatusConflict)
 }

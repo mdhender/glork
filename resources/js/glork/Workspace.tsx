@@ -1,6 +1,19 @@
 import { router, useHttp, usePage } from '@inertiajs/react';
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
-import { draft, fields, sections, steps, type Draft, type Fields, type SavedProject, type Summary } from './project';
+import {
+    characterLabel,
+    draft,
+    fields,
+    sections,
+    steps,
+    worksheet,
+    worksheetKeys,
+    type Draft,
+    type EditorProps,
+    type Fields,
+    type SavedProject,
+    type Summary,
+} from './project';
 
 type Entry = {
     draft?: Draft;
@@ -10,12 +23,26 @@ type Entry = {
     error?: { message: string; uncertain: boolean };
     missing?: boolean;
     saving?: boolean;
+    selected?: string;
+    removal?: 'pending' | 'uncertain' | 'rejected';
+    listedIds?: number[];
     deletion?: 'pending' | 'deleted' | { version: number; status: number };
 };
 type Entries = Record<number, Entry>;
 type Change = (id: number, apply: (entry: Entry) => Entry) => void;
 const Workspace = createContext<{ entries: Entries; change: Change } | null>(null);
 const listing = 0;
+
+// Keep a label for recovery even if a later read no longer includes the character.
+function confirmed(entry: Entry, saved: SavedProject) {
+    if (entry.saved && entry.saved.version > saved.version) return entry;
+    if (!entry.draft) return { ...entry, saved };
+    const writing = { ...entry.draft.writing };
+    for (const { id, name } of saved.characters) {
+        if (writing[id]) writing[id] = { ...writing[id], name };
+    }
+    return { ...entry, saved, draft: { ...entry.draft, writing } };
+}
 
 function refreshPage(id: number, change: Change) {
     const request = Symbol();
@@ -35,7 +62,9 @@ export function WorkspaceLayout({ children }: { children: ReactNode }) {
         (id, apply) => setEntries((all) => ({ ...all, [id]: apply(all[id] ?? {}) })),
         [],
     );
-    const dirty = Object.values(entries).some((e) => e.draft || e.pending);
+    const dirty = Object.values(entries).some(
+        (e) => e.draft || e.pending || e.removal === 'pending' || e.removal === 'uncertain',
+    );
     useEffect(() => {
         if (!dirty) return;
         function warn(e: BeforeUnloadEvent) {
@@ -56,8 +85,18 @@ export function WorkspaceLayout({ children }: { children: ReactNode }) {
             const saved = detail.page.props.project as SavedProject | null;
             const current = detail.visitId === latestVisit;
             change(saved?.id ?? listing, (e) => {
-                if (saved && e.saved && e.saved.version > saved.version) return e;
-                return { ...e, saved: saved ?? undefined, refresh: current ? undefined : e.refresh };
+                if (!saved) {
+                    const { projects, archived } = detail.page.props;
+                    return current
+                        ? { listedIds: (projects as Summary[]).concat(archived as Summary[]).map((p) => p.id) }
+                        : e;
+                }
+                if (e.saved && e.saved.version > saved.version) return e;
+                return {
+                    ...confirmed(e, saved),
+                    refresh: current ? undefined : e.refresh,
+                    removal: current && e.removal !== 'pending' ? undefined : e.removal,
+                };
             });
         });
         const stopHistory = router.on('navigate', ({ detail }) => {
@@ -92,7 +131,7 @@ export function WorkspaceLayout({ children }: { children: ReactNode }) {
     );
 }
 
-function recoveryText({ pending, draft, saved }: Entry) {
+export function recoveryText({ pending, draft, saved }: Entry) {
     const lines: string[] = [];
     function add(label: string, value: string) {
         if (value) lines.push(`${label}: ${value}`);
@@ -101,6 +140,10 @@ function recoveryText({ pending, draft, saved }: Entry) {
     if (story) {
         add('Premise', story.premise);
         story.brief.forEach((text, i) => add(`Brief synopsis · ${sections[i]}`, text));
+        for (const c of story.characters) {
+            lines.push(`Character: ${c.name} (${c.id})`);
+            for (const key of worksheetKeys) add(worksheet[key], c[key]);
+        }
     }
     if (pending) {
         add('Working title', pending.title);
@@ -112,13 +155,13 @@ function recoveryText({ pending, draft, saved }: Entry) {
         for (const [step, parts] of Object.entries(draft.plot)) {
             parts.forEach((text, i) => add(`${steps[Number(step) - 1]} · ${sections[i]}`, text));
         }
-        for (const character of draft.characters) {
-            lines.push(`Character: ${character.name}`);
+        for (const [id, character] of Object.entries(draft.writing)) {
+            lines.push(`Temporary writing: ${characterLabel(story?.characters ?? [], id) || character.name} (${id})`);
             for (const [name, value] of Object.entries(character.notes)) add(name, value);
         }
         for (const scene of draft.scenes) {
             lines.push(`Scene: ${scene.title}`);
-            add('Viewpoint', draft.characters.find((c) => c.id === scene.pov)?.name ?? '');
+            add('Viewpoint', characterLabel(story?.characters ?? [], scene.pov));
             add('Chapter', scene.chapter);
             add('Target words', scene.target);
             add('Summary', scene.summary);
@@ -128,12 +171,51 @@ function recoveryText({ pending, draft, saved }: Entry) {
     return lines.join('\n\n');
 }
 
+export function CharacterCopies({
+    p,
+    update,
+    refreshing,
+}: Pick<EditorProps, 'p' | 'update'> & { refreshing: boolean }) {
+    return Object.entries(p.writing).map(([id, work]) => {
+        if (p.characters.some((c) => c.id === id)) return null;
+        const title = `Temporary writing for ${work.name || 'a missing character'}`;
+        function discard() {
+            if (!window.confirm(`Discard the temporary narrative and profile for ${work.name}?`)) return;
+            const writing = { ...p.writing };
+            delete writing[id];
+            update({ writing });
+        }
+        return (
+            <section key={id} className="paper grid gap-3">
+                <h2>{title}</h2>
+                <p>This character is missing from the worksheet list. Copy your writing before closing the tab.</p>
+                <textarea
+                    aria-label={title}
+                    readOnly
+                    rows={5}
+                    value={Object.entries(work.notes)
+                        .filter(([, text]) => text)
+                        .map(([label, text]) => `${label}: ${text}`)
+                        .join('\n\n')}
+                />
+                {!refreshing && (
+                    <button className="danger justify-self-start" onClick={discard}>
+                        Discard temporary writing
+                    </button>
+                )}
+            </section>
+        );
+    });
+}
+
 export function LocalCopies({ projects }: { projects: Summary[] }) {
     const { entries, change } = useContext(Workspace)!;
-    const verified = !entries[listing]?.refresh;
+    const list = entries[listing];
     return Object.entries(entries).map(([key, entry]) => {
         const id = Number(key);
-        if ((!entry.pending && !entry.draft) || projects.some((project) => project.id === id)) return null;
+        const verified = !list?.refresh && list?.listedIds && !list.listedIds.includes(id);
+        if ((!entry.pending && !entry.draft && !entry.removal) || projects.some((project) => project.id === id))
+            return null;
         const title = entry.pending?.title || entry.saved?.title || `Project ${id}`;
         return (
             <section key={id} className="paper mt-5 grid gap-3">
@@ -146,7 +228,7 @@ export function LocalCopies({ projects }: { projects: Summary[] }) {
                     <span className="sr-only">Unsaved work from {title}</span>
                     <textarea readOnly rows={7} value={recoveryText(entry)} />
                 </label>
-                {verified && (
+                {verified && !entry.saving && entry.removal !== 'pending' && (
                     <button
                         className="danger justify-self-start"
                         onClick={() => {
@@ -185,11 +267,19 @@ function Autosave({
             }));
         }
         if (!title.trim()) return fail('Enter a working title.');
+        if (pending.characters.some((c) => !c.name.trim())) return fail('Enter a name for each character in Step 3.');
         if (target && (!/^\d+$/.test(target) || !Number.isSafeInteger(Number(target))))
             return fail('Enter a whole number of target words.');
+        const previous = new Map(saved.characters.map((c) => [c.id, c]));
+        const changes = pending.characters.flatMap((c) => {
+            const before = previous.get(c.id);
+            if (before && before.name === c.name && worksheetKeys.every((key) => before[key] === c[key])) return [];
+            return [{ ...c, create: !before }];
+        });
         change(id, (e) => ({ ...e, saving: true }));
         request.transform(() => ({
             version,
+            character_changes: changes.length ? changes : undefined,
             title,
             premise,
             initial_situation: brief[0],
@@ -217,11 +307,11 @@ function Autosave({
                 },
             });
             if (validationError) return fail(validationError);
-            if (result?.id !== id || result.version !== version + 1) return fail(unconfirmed, true);
+            if (result?.id !== id || result.version !== version + 1 || !result.characters)
+                return fail(unconfirmed, true);
             // A newer edit must use the acknowledged version, not the one we just sent.
             change(id, (e) => ({
-                ...e,
-                saved: e.saved && e.saved.version > result.version ? e.saved : result,
+                ...confirmed(e, result),
                 refresh: undefined,
                 saving: false,
                 pending: e.pending && e.pending !== pending ? { ...e.pending, base: result } : undefined,
@@ -249,13 +339,63 @@ function Autosave({
     return null;
 }
 
+function keepDraft(next: Draft) {
+    return Object.keys(next.writing).length ||
+        next.scenes.length ||
+        Object.values(next.plot).some((parts) => parts.some(Boolean))
+        ? next
+        : undefined;
+}
+
 export function useProject(project: SavedProject | null) {
     const { entries, change } = useContext(Workspace)!;
+    const request = useHttp<{ version: number }, SavedProject>({ version: 0 });
     const id = project?.id ?? listing;
     const entry = entries[id] ?? {};
     const saved = entry.saved && entry.saved.version >= (project?.version ?? 0) ? entry.saved : project;
     const values = entry.pending ?? (saved && fields(saved));
-    const p = values && { ...values, ...(entry.draft ?? draft()) };
+    const local = entry.draft ?? draft();
+    const p = values && {
+        ...values,
+        ...local,
+        scenes: local.scenes.map((s) =>
+            s.pov && !values.characters.some((c) => c.id === s.pov) ? { ...s, pov: '' } : s,
+        ),
+    };
+    async function removeCharacter(character: string) {
+        if (!saved || entry.pending || entry.refresh || entry.removal) return;
+        change(id, (e) => ({ ...e, removal: 'pending' }));
+        request.transform(() => ({ version: saved.version }));
+        let status = 0;
+        try {
+            const result = await request.delete(`/projects/${id}/characters/${character}`, {
+                onHttpException: (response) => {
+                    status = response.status;
+                },
+            });
+            if (
+                result?.id !== id ||
+                result.version !== saved.version + 1 ||
+                !result.characters ||
+                result.characters.some((c) => c.id === character)
+            )
+                throw new Error('Unconfirmed removal');
+            change(id, (e) => {
+                const writing = { ...e.draft?.writing };
+                delete writing[character];
+                const scenes = e.draft?.scenes.map((s) => (s.pov === character ? { ...s, pov: '' } : s)) ?? [];
+                return {
+                    ...e,
+                    removal: undefined,
+                    refresh: undefined,
+                    saved: e.saved && e.saved.version > result.version ? e.saved : result,
+                    draft: e.draft && keepDraft({ ...e.draft, writing, scenes }),
+                };
+            });
+        } catch {
+            change(id, (e) => ({ ...e, removal: status === 409 || status === 404 ? 'rejected' : 'uncertain' }));
+        }
+    }
     function edit(changeSet: Partial<Fields>) {
         if (!saved || !values) return;
         // A read can advance the recovery copy, but only our own save can advance a pending edit's base.
@@ -269,11 +409,7 @@ export function useProject(project: SavedProject | null) {
     function update(changeSet: Partial<Draft>) {
         change(id, (e) => {
             const next = { ...(e.draft ?? draft()), ...changeSet };
-            const hasWork =
-                next.characters.length ||
-                next.scenes.length ||
-                Object.values(next.plot).some((parts) => parts.some(Boolean));
-            return { ...e, saved: saved ?? undefined, draft: hasWork ? next : undefined };
+            return { ...e, saved: saved ?? undefined, draft: keepDraft(next) };
         });
     }
     return {
@@ -283,8 +419,10 @@ export function useProject(project: SavedProject | null) {
         update,
         entry,
         entries,
+        removeCharacter,
+        selectPerson: (selected: string) => change(id, (e) => ({ ...e, selected })),
         refresh: () => refreshPage(id, change),
-        discard: () => change(id, (e) => ({ saved: e.saved, draft: e.draft })),
+        discard: () => change(id, (e) => ({ saved: e.saved, draft: e.draft, selected: e.selected })),
         setDeletion: (deletion: Entry['deletion']) =>
             change(id, (e) => (deletion === 'deleted' ? { deletion } : { ...e, deletion })),
     };

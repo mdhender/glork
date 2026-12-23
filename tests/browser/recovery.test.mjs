@@ -4,13 +4,14 @@ import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 
 const dir = mkdtempSync(join(tmpdir(), 'glork-'));
 let browser, server, baseURL;
 
-const confirmed = 'Steps 1–2, details and progress saved';
+const confirmed = 'Steps 1–3, details and progress saved';
 const app = join(dir, 'glork');
 const env = {
     PATH: process.env.PATH,
@@ -696,4 +697,429 @@ test('retry, lost response, competing save and interrupted discard preserve exac
     await page.getByText('Try again').click();
     await page.getByText(confirmed).waitFor();
     assert.equal(await field.inputValue(), 'Elsewhere');
+});
+
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const field = (page, name) =>
+    page.getByRole(name === 'Viewpoint' || name.endsWith(' status') ? 'combobox' : 'textbox', { name, exact: true });
+const saved = (page) => page.getByText(confirmed).waitFor();
+
+async function addCharacter(page, name) {
+    await button(page, '+ Add character').click();
+    await field(page, 'Character name').fill(name);
+    await button(page, 'Create').click();
+    await field(page, 'Name').waitFor();
+}
+
+async function readProject(page, url) {
+    const response = await page.request.get(url);
+    assert.equal(response.status(), 200);
+    return page.evaluate(
+        (html) =>
+            JSON.parse(
+                new DOMParser().parseFromString(html, 'text/html').querySelector('script[data-page]').textContent,
+            ).props.project,
+        await response.text(),
+    );
+}
+
+function worksheets(url) {
+    const db = new DatabaseSync(join(dir, 'test.sqlite'), { readOnly: true });
+    try {
+        return db
+            .prepare('SELECT * FROM characters WHERE project_id = ? ORDER BY id')
+            .all(Number(url.split('/').pop()))
+            .map(({ id: _id, project_id: _project, uuid, ...values }) => ({ id: uuid, ...values }));
+    } finally {
+        db.close();
+    }
+}
+
+test('character worksheets survive restart with exact prose and distinct identities', async (t) => {
+    const page = await project(t, 'Gulf');
+    const url = page.url();
+    const path = new URL(url).pathname;
+    await page.goto(`${path}/steps/3`);
+    await page.getByText(/Add a character to start/).waitFor();
+    await addCharacter(page, 'Inés');
+    await field(page, 'Role').fill('  Pilot ');
+    await saved(page);
+    await page.keyboard.insertText('of the fleet');
+    await field(page, 'Arc summary').fill('雪\n');
+    await saved(page);
+    await page.keyboard.insertText('falls.  ');
+    await field(page, 'Motivation').fill('Find Inés');
+    await field(page, 'Objective').fill('Land');
+    await field(page, 'Opposition').fill('Storm');
+    await field(page, 'Transformation').fill('Static');
+    await field(page, 'Personal synopsis').fill('  Dawn\n\nDusk 🌅\n');
+    await field(page, 'Character foundations status').selectOption('Complete');
+    await saved(page);
+    await field(page, 'Transformation').fill('');
+    await addCharacter(page, 'Inés');
+    await saved(page);
+    const { characters, progress } = await readProject(page, url);
+    assert.equal(progress[2], 'Complete');
+    assert.equal(characters.length, 2);
+    assert.notEqual(characters[0].id, characters[1].id);
+    assert.deepEqual(characters[0], {
+        id: characters[0].id,
+        name: 'Inés',
+        role: '  Pilot of the fleet',
+        arc_summary: '雪\nfalls.  ',
+        motivation: 'Find Inés',
+        objective: 'Land',
+        opposition: 'Storm',
+        transformation: '',
+        personal_synopsis: '  Dawn\n\nDusk 🌅\n',
+    });
+    assert.deepEqual(worksheets(url), characters);
+    assert.equal(await warnsOnExit(page), false);
+    await page.reload();
+    await button(page, 'Inés (2)').click();
+    assert.equal(await field(page, 'Role').inputValue(), '');
+    await browser.close();
+    server.kill();
+    await once(server, 'exit');
+    await start();
+    browser = await chromium.launch({ channel: 'chrome' });
+    const phone = await listing(t);
+    await phone.setViewportSize({ width: 360, height: 800 });
+    await phone.goto(`${path}/steps/3`);
+    assert.deepEqual((await readProject(phone, path)).characters, characters);
+    assert.deepEqual(worksheets(url), characters);
+    for (const [key, value] of Object.entries(characters[0])) {
+        if (key === 'id') continue;
+        const label = key[0].toUpperCase() + key.slice(1).replaceAll('_', ' ');
+        assert.equal(await field(phone, label).inputValue(), value);
+    }
+    await button(phone, 'Inés (2)').click();
+    assert.equal(await field(phone, 'Personal synopsis').inputValue(), '');
+});
+
+test('temporary narratives, profiles and reordered plans follow IDs through rename and removal', async (t) => {
+    const page = await project(t, 'Cape');
+    const url = page.url();
+    await button(page, 'Characters').click();
+    await addCharacter(page, 'Dara');
+    await field(page, 'Role').fill('Dara steers');
+    await addCharacter(page, 'Dara');
+    await saved(page);
+    const [one, two] = worksheets(url);
+    await button(page, 'Dara (1)').click();
+    await button(page, '5. Narratives').click();
+    await field(page, 'Narrative').fill('Private Dara');
+    await button(page, '7. Profiles').click();
+    await field(page, 'History').fill('Private history');
+    await page.locator('.right-pane').getByText('Private Dara').waitFor();
+    await button(page, 'Scenes').click();
+    for (const [i, c] of [one, two].entries()) {
+        await button(page, '+ Add scene').click();
+        await field(page, 'Title').fill(`Private ${i}`);
+        await field(page, 'Summary').fill(`Private summary ${i}`);
+        assert.deepEqual(await field(page, 'Viewpoint').locator('option').allTextContents(), [
+            'Unassigned',
+            'Dara (1)',
+            'Dara (2)',
+        ]);
+        await field(page, 'Viewpoint').selectOption(c.id);
+        await button(page, 'Open plan ↗').nth(i).click();
+        await field(page, 'Scene plan').fill(`Private plan ${i}`);
+        await button(page, '8. Scene outline').click();
+    }
+    await button(page, 'Move up').last().click();
+    await button(page, 'Characters').click();
+    await button(page, '5. Narratives').click();
+    const write = page.waitForRequest((r) => r.method() === 'PUT');
+    await field(page, 'Name').fill('Ari');
+    assert.doesNotMatch((await write).postData(), /Private/);
+    await saved(page);
+    assert.deepEqual(worksheets(url), [{ ...one, name: 'Ari' }, two]);
+    assert.equal(await field(page, 'Narrative').inputValue(), 'Private Dara');
+    await button(page, '7. Profiles').click();
+    assert.equal(await field(page, 'History').inputValue(), 'Private history');
+    await button(page, 'Scenes').click();
+    await button(page, 'Open plan ↗').last().click();
+    await page.getByText(/Viewpoint: Ari/).waitFor();
+    assert.equal(await field(page, 'Scene plan').inputValue(), 'Private plan 0');
+    await button(page, 'Characters').click();
+    await button(page, 'Delete character').click();
+    await button(page, 'Cancel').click();
+    assert.equal(await field(page, 'Role').inputValue(), 'Dara steers');
+    const held = Promise.withResolvers();
+    await page.route(`${url}/characters/${one.id}`, (route) => held.resolve(route), { times: 1 });
+    await button(page, 'Delete character').click();
+    await button(page, 'Confirm deletion').click();
+    await page.getByText('Deleting character…').waitFor();
+    const route = await held.promise;
+    await page.goBack();
+    await page.waitForURL('**/steps/9');
+    await page.getByText('Deleting character…').waitFor();
+    assert.equal(await field(page, 'Scene plan').count(), 0);
+    await page.goForward();
+    await page.waitForURL('**/steps/3');
+    await page.getByText('Deleting character…').waitFor();
+    await route.continue();
+    await saved(page);
+    assert.deepEqual(worksheets(url), [two]);
+    await addCharacter(page, 'Ari');
+    await saved(page);
+    assert.notEqual(worksheets(url)[1].id, one.id);
+    assert.equal(await field(page, 'Role').inputValue(), '');
+    await button(page, '5. Narratives').click();
+    assert.equal(await field(page, 'Narrative').inputValue(), '');
+    await button(page, 'Scenes').click();
+    for (const i of [1, 0]) {
+        await button(page, 'Open plan ↗')
+            .nth(1 - i)
+            .click();
+        await page.getByText(i ? /Viewpoint: Dara/ : /Viewpoint: Unassigned/).waitFor();
+        await page.locator('main').getByText(`Private summary ${i}`).waitFor();
+        assert.equal(await field(page, 'Scene plan').inputValue(), `Private plan ${i}`);
+        await button(page, '8. Scene outline').click();
+    }
+    await page.waitForURL('**/steps/8');
+    await page.reload();
+    await page.getByText(/^0 scenes/).waitFor();
+});
+
+test('a late worksheet acknowledgement preserves newer edits across selection and project changes', async (t) => {
+    const other = await project(t, 'Strand');
+    const page = await project(t, 'Bay');
+    const url = page.url();
+    await button(page, 'Characters').click();
+    await addCharacter(page, 'Rae');
+    await addCharacter(page, 'Kit');
+    await saved(page);
+    const held = Promise.withResolvers();
+    await page.route(url, (route) => held.resolve(route), { times: 1 });
+    await field(page, 'Objective').fill('Early');
+    await page.getByText('Saving project…').waitFor();
+    const first = await held.promise;
+    const response = await first.fetch();
+    const { version, characters } = await response.json();
+    assert.equal(characters[1].objective, 'Early');
+    await field(page, 'Objective').fill('Later\n ');
+    await button(page, 'Rae').click();
+    await field(page, 'Role').fill('Guide');
+    await field(page, 'Character foundations status').selectOption('In progress');
+    await page.getByLabel('Current project').selectOption({ label: 'Strand' });
+    await page.waitForURL(other.url());
+    const next = page.waitForResponse(
+        (r) => r.url() === url && r.request().method() === 'PUT' && r.request().postDataJSON().version === version,
+    );
+    await first.fulfill({ response });
+    const result = await next;
+    assert.equal(result.request().postDataJSON().version, version);
+    assert.equal((await result.json()).progress[2], 'In progress');
+    assert.deepEqual(worksheets(url), [
+        { ...characters[0], role: 'Guide' },
+        { ...characters[1], objective: 'Later\n ' },
+    ]);
+    assert.deepEqual(worksheets(other.url()), []);
+    await page.goBack();
+    await saved(page);
+    assert.equal(await field(page, 'Role').inputValue(), 'Guide');
+    await button(page, 'Kit').click();
+    assert.equal(await field(page, 'Objective').inputValue(), 'Later\n ');
+});
+
+async function loseResponse(page, url) {
+    await page.route(
+        url,
+        async (route) => {
+            const response = await route.fetch();
+            assert.equal(response.status(), 200);
+            await route.abort();
+        },
+        { times: 1 },
+    );
+}
+
+async function discardEdits(page) {
+    page.once('dialog', (d) => d.accept());
+    await button(page, 'Discard edits').click();
+}
+
+test('lost character responses preserve input, never duplicate creation and allow recovery after interrupted discard', async (t) => {
+    const page = await project(t, 'Shoals');
+    const url = page.url();
+    await button(page, 'Characters').click();
+    await page.waitForURL('**/steps/3');
+    await loseResponse(page, url);
+    await addCharacter(page, 'Kit');
+    await page.getByText('Save not confirmed').waitFor();
+    const [kit] = worksheets(url);
+    const retry = page.waitForResponse((r) => r.status() === 409);
+    await button(page, 'Retry').click();
+    assert.equal((await retry).request().postDataJSON().character_changes[0].id, kit.id);
+    await discardEdits(page);
+    await saved(page);
+    assert.deepEqual(worksheets(url), [kit]);
+    await loseResponse(page, url);
+    await field(page, 'Role').fill('  Captain\n');
+    await page.getByText('Save not confirmed').waitFor();
+    await button(page, '5. Narratives').click();
+    await field(page, 'Narrative').fill('Private account');
+    await button(page, '3. Foundations').click();
+    await page.waitForURL('**/steps/3');
+    await button(page, 'Retry').click();
+    await page.getByText(/previous save may have succeeded/).waitFor();
+    await page.route(page.url(), (route) => route.abort(), { times: 1 });
+    await discardEdits(page);
+    await page.getByText('Using last confirmed version').waitFor();
+    assert.equal(await field(page, 'Role').inputValue(), '  Captain\n');
+    await button(page, 'Try again').click();
+    await saved(page);
+    await loseResponse(page, `${url}/characters/${kit.id}`);
+    await button(page, 'Delete character').click();
+    await button(page, 'Confirm deletion').click();
+    await page.getByText(/Character deletion not confirmed/).waitFor();
+    const copy = await field(page, 'Local copy').inputValue();
+    assert.ok(copy.includes('Private account') && copy.includes('  Captain\n'));
+    assert.deepEqual(worksheets(url), []);
+    await button(page, 'Load latest changes').click();
+    await saved(page);
+    assert.match(await field(page, 'Temporary writing for Kit').inputValue(), /Private account/);
+    await addCharacter(page, 'Kit');
+    await saved(page);
+    await button(page, '5. Narratives').click();
+    assert.equal(await field(page, 'Narrative').inputValue(), '');
+    assert.match(await field(page, 'Temporary writing for Kit').inputValue(), /Private account/);
+});
+
+test('stale removal and external deletion keep a failed worksheet and its temporary writing copyable', async (t) => {
+    const page = await project(t, 'Inlet');
+    const url = page.url();
+    await button(page, 'Characters').click();
+    await addCharacter(page, 'Ann');
+    await saved(page);
+    await button(page, '5. Narratives').click();
+    await field(page, 'Narrative').fill('Private testimony');
+    await button(page, 'Delete character').click();
+    const other = await page.context().newPage();
+    await other.goto(`${url}/steps/1`);
+    await field(other, 'One-sentence premise').fill('New story');
+    await saved(other);
+    await button(page, 'Confirm deletion').click();
+    await page.getByText(/Project changed elsewhere/).waitFor();
+    await button(page, 'Load latest changes').click();
+    await saved(page);
+    assert.equal(await field(page, 'Narrative').inputValue(), 'Private testimony');
+    await button(page, '3. Foundations').click();
+    await page.route(url, (route) => route.abort(), { times: 1 });
+    await field(page, 'Personal synopsis').fill('  Failed\nworksheet');
+    await page.getByText('Save not confirmed').waitFor();
+    await button(other, 'Characters').click();
+    await button(other, 'Delete character').click();
+    await button(other, 'Confirm deletion').click();
+    await saved(other);
+    await addCharacter(other, 'Ann');
+    await saved(other);
+    await button(page, '7. Profiles').click();
+    await field(page, 'History').fill('Private past');
+    await button(page, 'Retry').click();
+    await page.getByText('Save failed').waitFor();
+    await button(page, '3. Foundations').click();
+    assert.equal(await field(page, 'Personal synopsis').inputValue(), '  Failed\nworksheet');
+    assert.equal(worksheets(url)[0].personal_synopsis, '');
+    await other.goto(`${url}/settings`);
+    await button(other, 'Delete project').click();
+    await button(other, 'Confirm deletion').click();
+    await other.waitForURL('/');
+    await page.getByRole('link', { name: 'Projects' }).click();
+    const copy = await field(page, 'Unsaved work from Inlet').inputValue();
+    for (const text of ['Private testimony', 'Private past', '  Failed\nworksheet'])
+        assert.ok(copy.includes(text), copy);
+});
+
+async function cancelDeparture(page) {
+    const warning = page.waitForEvent('dialog');
+    await page.evaluate(() => setTimeout(() => location.reload(), 0));
+    const dialog = await warning;
+    assert.equal(dialog.type(), 'beforeunload');
+    await dialog.dismiss();
+}
+
+test('only pending, invalid or temporary character writing prompts on departure, even across projects', async (t) => {
+    const other = await project(t, 'Point');
+    const page = await project(t, 'Cove');
+    const url = page.url();
+    await button(page, 'Characters').click();
+    await addCharacter(page, 'Gio');
+    await saved(page);
+    const unexpected = [];
+    const accept = (dialog) => {
+        unexpected.push(dialog.type());
+        return dialog.accept();
+    };
+    page.on('dialog', accept);
+    await page.reload();
+    page.off('dialog', accept);
+    await field(page, 'Name').click();
+    await field(page, 'Name').fill('   ');
+    await cancelDeparture(page);
+    await page.getByText('Save failed').waitFor();
+    await cancelDeparture(page);
+    assert.equal(await field(page, 'Name').inputValue(), '   ');
+    assert.equal(worksheets(url)[0].name, 'Gio');
+    await field(page, 'Name').fill('Giovanni');
+    await saved(page);
+    await button(page, '5. Narratives').click();
+    await field(page, 'Narrative').fill('Temporary');
+    await cancelDeparture(page);
+    await page.getByLabel('Current project').selectOption({ label: 'Point' });
+    await page.waitForURL(other.url());
+    await cancelDeparture(page);
+    await page.getByLabel('Current project').selectOption({ label: 'Cove' });
+    await page.waitForURL(url);
+    await button(page, 'Characters').click();
+    await button(page, '5. Narratives').click();
+    assert.equal(await field(page, 'Narrative').inputValue(), 'Temporary');
+    await field(page, 'Narrative').fill('');
+    await button(page, '7. Profiles').click();
+    await field(page, 'History').fill('Temporary profile');
+    await cancelDeparture(page);
+    await field(page, 'History').fill('');
+    page.on('dialog', accept);
+    await page.reload();
+    assert.deepEqual(unexpected, []);
+    assert.equal(await field(page, 'Name').inputValue(), 'Giovanni');
+});
+
+test('competing story and worksheet saves reject the stale writer in either order', async (t) => {
+    const page = await project(t, 'Banks');
+    const url = page.url();
+    await button(page, 'Characters').click();
+    await addCharacter(page, 'Rey');
+    await saved(page);
+    const story = await page.context().newPage();
+    await story.goto(`${url}/steps/1`);
+    const premise = field(story, 'One-sentence premise');
+    const role = field(page, 'Role');
+    for (const [late, early, input, winner] of [
+        [story, page, premise, role],
+        [page, story, role, premise],
+    ]) {
+        const held = Promise.withResolvers();
+        await late.route(url, (route) => held.resolve(route), { times: 1 });
+        await input.fill('  Stale\n');
+        await late.getByText('Saving project…').waitFor();
+        const request = await held.promise;
+        const version = request.request().postDataJSON().version;
+        await winner.fill(early === story ? 'A new premise' : 'A new role');
+        await saved(early);
+        const stale = late.waitForResponse((r) => r.url() === url && r.status() === 409);
+        await request.continue();
+        await stale;
+        await late.getByText('Save failed').waitFor();
+        assert.equal(await input.inputValue(), '  Stale\n');
+        const current = await readProject(page, url);
+        assert.equal(current.version, version + 1);
+        assert.equal(current.premise, early === story ? 'A new premise' : '');
+        assert.equal(current.characters[0].role, 'A new role');
+        assert.deepEqual(worksheets(url), current.characters);
+        await discardEdits(late);
+        await saved(late);
+    }
 });

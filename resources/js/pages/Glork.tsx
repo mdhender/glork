@@ -9,7 +9,7 @@ import {
     type SavedProject,
     type EditorProps,
 } from '../glork/project';
-import { LocalCopies, WorkspaceLayout, useProject } from '../glork/Workspace';
+import { CharacterCopies, LocalCopies, recoveryText, WorkspaceLayout, useProject } from '../glork/Workspace';
 import { Plot, Characters, Scenes, Reference, Handoff } from '../glork/Editors';
 import { CreateButton, DeleteButton } from '../glork/Dialogs';
 import '../../css/glork.css';
@@ -86,7 +86,8 @@ function Overview(props: EditorProps) {
 type Props = { projects: Summary[]; archived: Summary[]; project: SavedProject | null; step: number };
 
 export default function Glork({ projects: listed, archived: hidden, project, step }: Props) {
-    const { p, saved, entry, entries, update, edit, discard, refresh, setDeletion } = useProject(project);
+    const { p, saved, entry, entries, update, edit, discard, refresh, setDeletion, selectPerson, removeCharacter } =
+        useProject(project);
     const id = project?.id;
     const projects = [...listed, ...hidden].map((item) => {
         const latest = entries[item.id]?.saved;
@@ -108,7 +109,6 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
     const deleteStatus =
         deleteError && deleteError.version === saved?.version && !entry.pending ? deleteError.status : undefined;
     const [showArchive, setShowArchive] = useState(false);
-    const [person, selectPerson] = useState('');
     const [scene, selectScene] = useState('');
     const [nav, setNav] = useState(false);
     const [reference, setReference] = useState(false);
@@ -162,7 +162,35 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
             </main>
         );
     }
-    const character = p?.characters.find((c) => c.id === person) ?? p?.characters[0];
+    if (entry.removal)
+        return (
+            <main className="glork items-center justify-center gap-4 p-5">
+                <h1>{saved?.title}</h1>
+                {entry.removal === 'pending' ? (
+                    <p role="status">Deleting character…</p>
+                ) : (
+                    <>
+                        <p role="alert">
+                            {entry.removal === 'uncertain'
+                                ? 'Character deletion not confirmed. Check the latest version before continuing.'
+                                : 'Project changed elsewhere. Review the latest version before deleting.'}
+                        </p>
+                        <label className="w-full max-w-2xl">
+                            Local copy
+                            <textarea readOnly rows={8} value={recoveryText(entry)} />
+                        </label>
+                        {refreshFailed && <p>Could not refresh this project.</p>}
+                        <button className="primary" disabled={refreshing} onClick={refresh}>
+                            Load latest changes
+                        </button>
+                        <Link className="link" href="/">
+                            Projects
+                        </Link>
+                    </>
+                )}
+            </main>
+        );
+    const character = p?.characters.find((c) => c.id === entry.selected) ?? p?.characters[0];
     const current = p?.scenes.find((s) => s.id === scene) ?? p?.scenes[0];
     const props = p && { p, update, edit, step, go };
     const group = Object.values(subjects).find((numbers) => numbers.includes(step));
@@ -232,7 +260,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                     ? 'Refreshing project…'
                                     : refreshFailed
                                       ? 'Using last confirmed version'
-                                      : 'Steps 1–2, details and progress saved')}
+                                      : 'Steps 1–3, details and progress saved')}
                 </span>
                 <CreateButton
                     title="New project"
@@ -279,7 +307,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                         onClick={() => {
                             if (
                                 window.confirm(
-                                    'Discard local changes to the premise, brief synopsis, project details and progress? Glork will reload the server copy. Temporary drafts in Steps 3–9 will stay in this tab.',
+                                    'Discard unsaved character additions, names, worksheets, premise, brief synopsis, project details and progress? Glork will reload the server copy. Temporary writing in Steps 4–9 will stay in this tab.',
                                 )
                             ) {
                                 discard();
@@ -387,12 +415,13 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                     </div>
                                     {step > 0 && <Progress {...props} />}
                                 </div>
-                                {((step >= 3 && step < 10) || entry.draft) && (
+                                {((step >= 4 && step < 10) || entry.draft) && (
                                     <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                                        Drafts in Steps 3–9 are temporary. Reloading or closing this tab will erase
-                                        them.
+                                        Character names autosave. Plot expansions, narratives, profiles, scenes and
+                                        plans are temporary. Reloading or closing this tab will erase them.
                                     </p>
                                 )}
+                                <CharacterCopies p={p} update={update} refreshing={!!entry.refresh} />
                                 {group && group.length > 1 && (
                                     <div className="row">
                                         {group.map((n) => (
@@ -477,7 +506,15 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                 )}
                                 {group === subjects.Plot && <Plot {...props} />}
                                 {group === subjects.Characters && (
-                                    <Characters {...props} character={character} select={selectPerson} />
+                                    <Characters
+                                        {...props}
+                                        character={character}
+                                        select={selectPerson}
+                                        remove={removeCharacter}
+                                        revision={
+                                            entry.pending || entry.refresh || entry.missing ? undefined : saved?.version
+                                        }
+                                    />
                                 )}
                                 {group === subjects.Scenes && (
                                     <Scenes {...props} current={current} select={selectScene} />

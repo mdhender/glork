@@ -6,6 +6,8 @@ import {
     synopsis,
     steps,
     worksheet,
+    worksheetKeys,
+    characterLabel,
     profile,
     scene,
     details,
@@ -120,20 +122,32 @@ export function Characters({
     step,
     select,
     update,
-}: EditorProps & { character?: Character; select: (id: string) => void }) {
+    edit,
+    remove,
+    revision,
+}: EditorProps & {
+    character?: Character;
+    select: (id: string) => void;
+    remove: (id: string) => void;
+    revision?: number;
+}) {
     function add(name: string, id: string) {
-        update({ characters: [...p.characters, { id, name, notes: {} }] });
+        const next = {
+            id,
+            name,
+            role: '',
+            arc_summary: '',
+            motivation: '',
+            objective: '',
+            opposition: '',
+            transformation: '',
+            personal_synopsis: '',
+        };
+        edit({ characters: [...p.characters, next] });
         select(id);
     }
-    function remove(c: Character) {
-        update({
-            characters: p.characters.filter((item) => item !== c),
-            scenes: p.scenes.map((s) => (s.pov === c.id ? { ...s, pov: '' } : s)),
-        });
-        select('');
-    }
-    function edit(change: Partial<Character>) {
-        update({ characters: p.characters.map((item) => (item === character ? { ...item, ...change } : item)) });
+    function revise(change: Partial<Character>) {
+        edit({ characters: p.characters.map((item) => (item === character ? { ...item, ...change } : item)) });
     }
     return (
         <>
@@ -145,7 +159,7 @@ export function Characters({
                         aria-current={c === character}
                         onClick={() => select(c.id)}
                     >
-                        {c.name || 'Unnamed'}
+                        {characterLabel(p.characters, c.id)}
                     </button>
                 ))}
                 <CreateButton title="Add character" label="Character name" create={add} />
@@ -155,23 +169,43 @@ export function Characters({
                     <label>
                         Name
                         <input
+                            required
+                            aria-invalid={!character.name.trim()}
                             value={character.name}
-                            onChange={(e) => edit({ name: e.target.value })}
-                            onBlur={() => {
-                                if (!character.name.trim()) edit({ name: 'Unnamed' });
-                            }}
+                            onChange={(e) => revise({ name: e.target.value })}
                         />
                     </label>
-                    <Fields
-                        labels={step === 3 ? worksheet : step === 5 ? ['Narrative'] : profile}
-                        notes={character.notes}
-                        change={(notes) => edit({ notes })}
-                    />
-                    <DeleteButton
-                        label="Delete character"
-                        message={`Delete ${character.name}, including their narrative and profile? Their scenes will keep all content but lose this viewpoint.`}
-                        remove={() => remove(character)}
-                    />
+                    {step === 3 ? (
+                        worksheetKeys.map((key) => (
+                            <Writing
+                                key={key}
+                                label={worksheet[key]}
+                                rows={key === 'personal_synopsis' ? 5 : 2}
+                                text={character[key]}
+                                change={(value) => revise({ [key]: value })}
+                            />
+                        ))
+                    ) : (
+                        <Fields
+                            labels={step === 5 ? ['Narrative'] : profile}
+                            notes={p.writing[character.id]?.notes ?? {}}
+                            change={(notes) => {
+                                const writing = { ...p.writing };
+                                if (Object.values(notes).some(Boolean))
+                                    writing[character.id] = { name: character.name, notes };
+                                else delete writing[character.id];
+                                update({ writing });
+                            }}
+                        />
+                    )}
+                    <fieldset disabled={!revision}>
+                        <DeleteButton
+                            key={revision}
+                            label="Delete character"
+                            message={`Delete ${characterLabel(p.characters, character.id)} and their saved worksheet? This also removes their temporary narrative and profile and clears their viewpoint assignments. All scenes and plans will stay.`}
+                            remove={() => remove(character.id)}
+                        />
+                    </fieldset>
                 </section>
             ) : (
                 <p className="paper">Add a character to start a worksheet, narrative or profile.</p>
@@ -215,7 +249,7 @@ export function Scenes({ p, step, current, select, update, go }: SceneProps) {
                 <section className="paper grid gap-3" key={current.id}>
                     <p className="muted">
                         Chapter: {current.chapter || 'Unassigned'} · Viewpoint:{' '}
-                        {p.characters.find((c) => c.id === current.pov)?.name || 'Unassigned'}
+                        {characterLabel(p.characters, current.pov) || 'Unassigned'}
                     </p>
                     <p className="whitespace-pre-wrap">{current.summary || 'No summary yet.'}</p>
                     <Fields labels={details} notes={current.notes} change={(notes) => edit(current, { notes })} />
@@ -298,7 +332,7 @@ export function Scenes({ p, step, current, select, update, go }: SceneProps) {
                         <div className="grid gap-2">
                             <p className="muted">
                                 Chapter {s.chapter || 'unassigned'} ·{' '}
-                                {p.characters.find((c) => c.id === s.pov)?.name || 'No viewpoint'} ·{' '}
+                                {characterLabel(p.characters, s.pov) || 'No viewpoint'} ·{' '}
                                 {s.target ? `${s.target} words` : 'No target'}
                             </p>
                             {!compact && <p className="whitespace-pre-wrap">{s.summary || 'No summary yet.'}</p>}
@@ -326,7 +360,7 @@ export function Scenes({ p, step, current, select, update, go }: SceneProps) {
                                         <option value="">Unassigned</option>
                                         {p.characters.map((c) => (
                                             <option key={c.id} value={c.id}>
-                                                {c.name}
+                                                {characterLabel(p.characters, c.id)}
                                             </option>
                                         ))}
                                     </select>
@@ -428,13 +462,21 @@ export function Reference({
             )}
             {(step === 5 || step === 7) && character && (
                 <>
-                    <h2>{character.name}</h2>
-                    {[...worksheet, ...(step === 7 ? ['Narrative'] : [])].map((label) => (
-                        <div key={label}>
-                            <strong>{label}</strong>
-                            <p className="whitespace-pre-wrap">{character.notes[label] || 'Not set'}</p>
+                    <h2>{characterLabel(p.characters, character.id)}</h2>
+                    {worksheetKeys.map((key) => (
+                        <div key={key}>
+                            <strong>{worksheet[key]}</strong>
+                            <p className="whitespace-pre-wrap">{character[key] || 'Not set'}</p>
                         </div>
                     ))}
+                    {step === 7 && (
+                        <div>
+                            <strong>Narrative</strong>
+                            <p className="whitespace-pre-wrap">
+                                {p.writing[character.id]?.notes.Narrative || 'Not set'}
+                            </p>
+                        </div>
+                    )}
                 </>
             )}
             {step === 9 && current && (

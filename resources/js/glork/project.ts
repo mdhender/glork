@@ -19,15 +19,16 @@ export const sections = [
     'Resolution',
 ];
 export const statuses = ['Not started', 'In progress', 'Complete', 'Skipped'];
-export const worksheet = [
-    'Role',
-    'Arc summary',
-    'Motivation',
-    'Objective',
-    'Opposition',
-    'Transformation',
-    'Personal synopsis',
-];
+export const worksheet = {
+    role: 'Role',
+    arc_summary: 'Arc summary',
+    motivation: 'Motivation',
+    objective: 'Objective',
+    opposition: 'Opposition',
+    transformation: 'Transformation',
+    personal_synopsis: 'Personal synopsis',
+};
+export const worksheetKeys = Object.keys(worksheet) as (keyof typeof worksheet)[];
 export const profile = [
     'Aliases',
     'Age or birth date',
@@ -46,13 +47,22 @@ export const profile = [
 ];
 export const details = ['Scene plan', 'Objective', 'Opposition', 'Outcome', 'Dialogue ideas', 'Notes'];
 export type Notes = Record<string, string>;
-export type Character = { id: string; name: string; notes: Notes };
+export type Character = { id: string; name: string } & Record<keyof typeof worksheet, string>;
+export function characterLabel(characters: Character[], id: string) {
+    const display = (c: Character) => c.name.trim().replace(/\s+/g, ' ') || 'Name required';
+    const character = characters.find((c) => c.id === id);
+    if (!character) return '';
+    const name = display(character);
+    const matches = characters.filter((c) => display(c) === name);
+    return matches.length > 1 ? `${name} (${matches.indexOf(character) + 1})` : name;
+}
 export function scene(id: string) {
     return { id, title: '', summary: '', chapter: '', pov: '', target: '', notes: {} as Notes };
 }
 export type Scene = ReturnType<typeof scene>;
 export type Summary = { id: number; title: string; archived: boolean; version: number };
 export type SavedProject = Summary & {
+    characters: Character[];
     premise: string;
     initial_situation: string;
     first_turn: string;
@@ -69,6 +79,7 @@ export type SavedProject = Summary & {
 };
 export function fields(p: SavedProject) {
     return {
+        characters: p.characters,
         title: p.title,
         premise: p.premise,
         brief: [p.initial_situation, p.first_turn, p.second_turn, p.third_turn, p.resolution],
@@ -86,7 +97,7 @@ export type Fields = ReturnType<typeof fields>;
 export function draft() {
     return {
         plot: { 4: sections.map(() => ''), 6: sections.map(() => '') } as Record<number, string[]>,
-        characters: [] as Character[],
+        writing: {} as Record<string, { name: string; notes: Notes }>,
         scenes: [] as Scene[],
     };
 }

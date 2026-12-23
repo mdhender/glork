@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"time"
 
 	"go.laravel.com/db"
@@ -27,6 +28,28 @@ type Project struct {
 	Version          int64             `json:"version"`
 	CreatedAt        time.Time         `json:"created_at"`
 	UpdatedAt        time.Time         `json:"updated_at"`
+	Characters       []Character       `json:"characters" db:"-"`
+}
+
+type Character struct {
+	UUID             string `json:"id"`
+	Name             string `json:"name"`
+	Role             string `json:"role"`
+	ArcSummary       string `json:"arc_summary"`
+	Motivation       string `json:"motivation"`
+	Objective        string `json:"objective"`
+	Opposition       string `json:"opposition"`
+	Transformation   string `json:"transformation"`
+	PersonalSynopsis string `json:"personal_synopsis"`
+}
+
+func (p *Project) LoadCharacters(ctx context.Context) error {
+	characters, err := db.Table("characters").WhereEq("project_id", p.ID).OrderBy("id").Get[Character](ctx)
+	if err != nil {
+		return err
+	}
+	p.Characters = characters
+	return nil
 }
 
 const StepCount = 10

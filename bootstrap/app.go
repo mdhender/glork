@@ -32,9 +32,12 @@ func Options() laravel.Options {
 		},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 			// Autosave can run immediately after a space or newline.
-			story := []string{"premise", "initial_situation", "first_turn", "second_turn", "third_turn", "resolution"}
-			m.Replace(middleware.TrimStrings{Except: append(story, "title", "notes", "genre", "author")})
-			m.Replace(middleware.ConvertEmptyStrings{Except: story})
+			writing := []string{
+				"premise", "initial_situation", "first_turn", "second_turn", "third_turn", "resolution",
+				"notes", "genre", "author", "character_changes.*",
+			}
+			m.Replace(middleware.TrimStrings{Except: append(writing, "title")})
+			m.Replace(middleware.ConvertEmptyStrings{Except: writing})
 			m.Web.Append(auth.Session[models.User]{})
 
 			m.Web.Append(inertia.Middleware{
