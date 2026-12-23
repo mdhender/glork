@@ -542,6 +542,20 @@ test('creation retry keeps the original title and distinguishes intentional dupl
     for (const id of ids) {
         assert.equal(await second.getByRole('link', { name: `Twin (#${id})` }).getAttribute('href'), `/projects/${id}`);
     }
+    const literal = await project(t, `Twin (#${ids[0]})`);
+    ids.push(literal.url().split('/').pop());
+    const labels = await literal.getByLabel('Current project').locator('option').allTextContents();
+    assert.equal(new Set(labels).size, labels.length);
+    await literal.getByRole('link', { name: 'Projects' }).click();
+    const links = literal.getByRole('link', { name: /^Twin/ });
+    await links.first().waitFor();
+    assert.equal(new Set(await links.allTextContents()).size, 3);
+    for (const id of ids) {
+        await literal.goto(`/projects/${id}/settings`);
+        await button(literal, 'Delete project').click();
+        assert.ok((await literal.getByRole('dialog').innerText()).includes(`#${id}`));
+        await button(literal, 'Cancel').click();
+    }
 });
 
 function warnsOnExit(page) {
@@ -797,6 +811,57 @@ test('character worksheets survive restart with exact prose and distinct identit
     assert.equal(await field(phone, 'Personal synopsis').inputValue(), '');
 });
 
+test('literal and reserved names stay distinct in references, confirmation and viewpoint choices', async (t) => {
+    const page = await project(t, 'Mirrors');
+    const url = page.url();
+    await button(page, 'Characters').click();
+    for (const name of ['Sol', 'Sol', 'Sol (1)', 'Unassigned', 'No viewpoint']) await addCharacter(page, name);
+    await saved(page);
+    const characters = worksheets(url);
+    await button(page, 'Scenes').click();
+    await button(page, '+ Add scene').click();
+    const choices = field(page, 'Viewpoint').locator('option');
+    const labels = await choices.allTextContents();
+    assert.equal(new Set(labels).size, 6);
+    assert.ok(!labels.includes('No viewpoint'));
+    await field(page, 'Viewpoint').selectOption(characters[3].id);
+    await button(page, 'Open plan ↗').click();
+    await page.getByText(`Viewpoint: ${labels[4]}`, { exact: false }).waitFor();
+    await button(page, 'Characters').click();
+    await button(page, '5. Narratives').click();
+    for (const [i, character] of characters.entries()) {
+        const label = labels[i + 1];
+        await button(page, label).click();
+        assert.equal(await field(page, 'Name').inputValue(), character.name);
+        await page.locator('.right-pane').getByRole('heading', { name: label, exact: true }).waitFor();
+        await button(page, 'Delete character').click();
+        assert.ok((await page.getByRole('dialog').innerText()).includes(`Delete ${label} and`));
+        await button(page, 'Cancel').click();
+    }
+    await field(page, 'Name').fill('Sol');
+    await saved(page);
+    await button(page, 'Scenes').click();
+    await button(page, 'Edit').click();
+    assert.equal(new Set(await choices.allTextContents()).size, 6);
+    assert.equal(await field(page, 'Viewpoint').inputValue(), characters[3].id);
+});
+
+test('Unicode whitespace alone cannot create or rename a character', async (t) => {
+    const page = await project(t, 'White space');
+    await button(page, 'Characters').click();
+    await button(page, '+ Add character').click();
+    await field(page, 'Character name').fill('\u0085\ufeff ');
+    assert.ok(await button(page, 'Create').isDisabled());
+    await button(page, 'Cancel').click();
+    await addCharacter(page, '雪');
+    await saved(page);
+    await field(page, 'Name').fill('\u0085');
+    await page.getByText('Enter a name for each character in Step 3.').waitFor();
+    assert.equal(await field(page, 'Name').inputValue(), '\u0085');
+    await field(page, 'Name').fill('雪星');
+    await saved(page);
+});
+
 test('temporary narratives, profiles and reordered plans follow IDs through rename and removal', async (t) => {
     const page = await project(t, 'Cape');
     const url = page.url();
@@ -941,6 +1006,73 @@ async function discardEdits(page) {
     await button(page, 'Discard edits').click();
 }
 
+test('editing a different scene during failed refresh preserves an unconfirmed viewpoint', async (t) => {
+    const page = await project(t, 'Headland');
+    const url = page.url();
+    await button(page, 'Scenes').click();
+    await button(page, '+ Add scene').click();
+    await field(page, 'Title').fill('First');
+    await button(page, 'Characters').click();
+    const held = Promise.withResolvers();
+    await page.route(url, (route) => held.resolve(route), { times: 1 });
+    await addCharacter(page, 'Harbor');
+    await button(page, 'Scenes').click();
+    await button(page, '+ Add scene').click();
+    await field(page, 'Viewpoint').selectOption({ label: 'Harbor' });
+    const id = await field(page, 'Viewpoint').inputValue();
+    const route = await held.promise;
+    assert.equal((await route.fetch()).status(), 200);
+    await route.abort();
+    await page.getByText('Save not confirmed').waitFor();
+    await page.route(page.url(), (r) => r.abort(), { times: 1 });
+    await discardEdits(page);
+    await page.getByText('Using last confirmed version').waitFor();
+    assert.equal(await field(page, 'Viewpoint').inputValue(), id);
+    assert.equal(await field(page, 'Viewpoint').locator('option:checked').innerText(), 'Unavailable');
+    await button(page, 'Done').click();
+    await button(page, 'Edit').first().click();
+    await field(page, 'Summary').fill('Another scene');
+    await button(page, 'Try again').click();
+    await saved(page);
+    assert.equal(worksheets(url)[0].id, id);
+    await button(page, 'Edit').last().click();
+    assert.equal(await field(page, 'Viewpoint').inputValue(), id);
+    await button(page, 'Open plan ↗').last().click();
+    await page.getByText(/Viewpoint: Harbor/).waitFor();
+});
+
+test('missing namesakes have distinct recovery headings and discard prompts', async (t) => {
+    const page = await project(t, 'Strays');
+    const url = page.url();
+    const other = await page.context().newPage();
+    await button(page, 'Characters').click();
+    for (const text of ['First account', 'Second account']) {
+        await addCharacter(page, 'Way');
+        await saved(page);
+        await button(page, '5. Narratives').click();
+        await field(page, 'Narrative').fill(text);
+        await other.goto(`${url}/steps/3`);
+        await button(other, 'Delete character').click();
+        await button(other, 'Confirm deletion').click();
+        await saved(other);
+        await button(page, '3. Foundations').click();
+        await page.getByText('Add a character to start a worksheet, narrative or profile.').waitFor();
+    }
+    const headings = await page.getByRole('heading', { name: /Temporary writing for Way/ }).allTextContents();
+    assert.equal(new Set(headings).size, 2);
+    for (const [i, heading] of headings.entries()) {
+        const message = page.waitForEvent('dialog');
+        const click = button(page, 'Discard temporary writing').nth(i).click();
+        const dialog = await message;
+        const prompt = dialog.message();
+        if (i) await dialog.accept();
+        else await dialog.dismiss();
+        await click;
+        assert.ok(prompt.includes(heading.replace('Temporary writing for ', '')));
+    }
+    assert.equal(await page.locator('main textarea[readonly]').inputValue(), 'Narrative: First account');
+});
+
 test('lost character responses preserve input, never duplicate creation and allow recovery after interrupted discard', async (t) => {
     const page = await project(t, 'Shoals');
     const url = page.url();
@@ -1028,7 +1160,7 @@ test('stale removal and external deletion keep a failed worksheet and its tempor
     await button(other, 'Confirm deletion').click();
     await other.waitForURL('/');
     await page.getByRole('link', { name: 'Projects' }).click();
-    const copy = await field(page, 'Unsaved work from Inlet').inputValue();
+    const copy = await field(page, `Unsaved work from Inlet (#${url.split('/').pop()})`).inputValue();
     for (const text of ['Private testimony', 'Private past', '  Failed\nworksheet'])
         assert.ok(copy.includes(text), copy);
 });

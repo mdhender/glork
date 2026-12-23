@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode"
 
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
@@ -175,6 +176,10 @@ func Update(r *web.Request) *web.Response {
 	return web.JSON(p)
 }
 
+func blankName(name string) bool {
+	return strings.TrimFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }) == ""
+}
+
 // Check the JSON types before Laravel can coerce form-style booleans or indexed objects.
 func characterChanges(input validation.Sometimes[any]) ([]actions.CharacterChange, *web.Response) {
 	if !input.Present {
@@ -213,7 +218,7 @@ func characterChanges(input validation.Sometimes[any]) ([]actions.CharacterChang
 				return nil, web.Invalid(key, "Unknown worksheet field.")
 			}
 		}
-		if name, sent := fields["name"].(string); (create || sent) && strings.TrimSpace(name) == "" {
+		if name, sent := fields["name"].(string); (create || sent) && blankName(name) {
 			return nil, web.Invalid(key+".name", "A character name is required.")
 		}
 		if len(fields) == 0 {

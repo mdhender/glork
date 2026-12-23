@@ -7,7 +7,7 @@ import {
     steps,
     worksheet,
     worksheetKeys,
-    characterLabel,
+    blankName,
     profile,
     scene,
     details,
@@ -159,7 +159,7 @@ export function Characters({
                         aria-current={c === character}
                         onClick={() => select(c.id)}
                     >
-                        {characterLabel(p.characters, c.id)}
+                        {p.labels.get(c.id)}
                     </button>
                 ))}
                 <CreateButton title="Add character" label="Character name" create={add} />
@@ -170,7 +170,7 @@ export function Characters({
                         Name
                         <input
                             required
-                            aria-invalid={!character.name.trim()}
+                            aria-invalid={blankName(character.name)}
                             value={character.name}
                             onChange={(e) => revise({ name: e.target.value })}
                         />
@@ -202,7 +202,7 @@ export function Characters({
                         <DeleteButton
                             key={revision}
                             label="Delete character"
-                            message={`Delete ${characterLabel(p.characters, character.id)} and their saved worksheet? This also removes their temporary narrative and profile and clears their viewpoint assignments. All scenes and plans will stay.`}
+                            message={`Delete ${p.labels.get(character.id)} and their saved worksheet? This also removes their temporary narrative and profile and clears their viewpoint assignments. All scenes and plans will stay.`}
                             remove={() => remove(character.id)}
                         />
                     </fieldset>
@@ -249,7 +249,7 @@ export function Scenes({ p, step, current, select, update, go }: SceneProps) {
                 <section className="paper grid gap-3" key={current.id}>
                     <p className="muted">
                         Chapter: {current.chapter || 'Unassigned'} · Viewpoint:{' '}
-                        {characterLabel(p.characters, current.pov) || 'Unassigned'}
+                        {current.pov ? (p.labels.get(current.pov) ?? 'Unavailable') : 'Unassigned'}
                     </p>
                     <p className="whitespace-pre-wrap">{current.summary || 'No summary yet.'}</p>
                     <Fields labels={details} notes={current.notes} change={(notes) => edit(current, { notes })} />
@@ -332,7 +332,7 @@ export function Scenes({ p, step, current, select, update, go }: SceneProps) {
                         <div className="grid gap-2">
                             <p className="muted">
                                 Chapter {s.chapter || 'unassigned'} ·{' '}
-                                {characterLabel(p.characters, s.pov) || 'No viewpoint'} ·{' '}
+                                {s.pov ? (p.labels.get(s.pov) ?? 'Viewpoint unavailable') : 'No viewpoint'} ·{' '}
                                 {s.target ? `${s.target} words` : 'No target'}
                             </p>
                             {!compact && <p className="whitespace-pre-wrap">{s.summary || 'No summary yet.'}</p>}
@@ -358,9 +358,14 @@ export function Scenes({ p, step, current, select, update, go }: SceneProps) {
                                     Viewpoint
                                     <select value={s.pov} onChange={(e) => edit(s, { pov: e.target.value })}>
                                         <option value="">Unassigned</option>
+                                        {s.pov && !p.labels.has(s.pov) && (
+                                            <option disabled value={s.pov}>
+                                                Unavailable
+                                            </option>
+                                        )}
                                         {p.characters.map((c) => (
                                             <option key={c.id} value={c.id}>
-                                                {characterLabel(p.characters, c.id)}
+                                                {p.labels.get(c.id)}
                                             </option>
                                         ))}
                                     </select>
@@ -462,7 +467,7 @@ export function Reference({
             )}
             {(step === 5 || step === 7) && character && (
                 <>
-                    <h2>{characterLabel(p.characters, character.id)}</h2>
+                    <h2>{p.labels.get(character.id)}</h2>
                     {worksheetKeys.map((key) => (
                         <div key={key}>
                             <strong>{worksheet[key]}</strong>

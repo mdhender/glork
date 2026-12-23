@@ -1,7 +1,8 @@
 import { router, useHttp, usePage } from '@inertiajs/react';
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import {
-    characterLabel,
+    blankName,
+    characterLabels,
     draft,
     fields,
     sections,
@@ -34,14 +35,20 @@ const Workspace = createContext<{ entries: Entries; change: Change } | null>(nul
 const listing = 0;
 
 // Keep a label for recovery even if a later read no longer includes the character.
-function confirmed(entry: Entry, saved: SavedProject) {
+function confirmed(entry: Entry, saved: SavedProject, currentRead = false) {
     if (entry.saved && entry.saved.version > saved.version) return entry;
     if (!entry.draft) return { ...entry, saved };
     const writing = { ...entry.draft.writing };
     for (const { id, name } of saved.characters) {
         if (writing[id]) writing[id] = { ...writing[id], name };
     }
-    return { ...entry, saved, draft: { ...entry.draft, writing } };
+    // A fallback snapshot can predate a committed creation. Only reconcile on a fresh read.
+    let scenes = entry.draft.scenes;
+    if (currentRead && !entry.pending) {
+        const ids = new Set(saved.characters.map((c) => c.id));
+        scenes = scenes.map((s) => (s.pov && !ids.has(s.pov) ? { ...s, pov: '' } : s));
+    }
+    return { ...entry, saved, draft: { ...entry.draft, writing, scenes } };
 }
 
 function refreshPage(id: number, change: Change) {
@@ -93,7 +100,7 @@ export function WorkspaceLayout({ children }: { children: ReactNode }) {
                 }
                 if (e.saved && e.saved.version > saved.version) return e;
                 return {
-                    ...confirmed(e, saved),
+                    ...confirmed(e, saved, current),
                     refresh: current ? undefined : e.refresh,
                     removal: current && e.removal !== 'pending' ? undefined : e.removal,
                 };
@@ -152,16 +159,17 @@ export function recoveryText({ pending, draft, saved }: Entry) {
         pending.progress.forEach((status, i) => add(steps[i], status));
     }
     if (draft) {
+        const labels = characterLabels(story?.characters ?? []);
         for (const [step, parts] of Object.entries(draft.plot)) {
             parts.forEach((text, i) => add(`${steps[Number(step) - 1]} · ${sections[i]}`, text));
         }
         for (const [id, character] of Object.entries(draft.writing)) {
-            lines.push(`Temporary writing: ${characterLabel(story?.characters ?? [], id) || character.name} (${id})`);
+            lines.push(`Temporary writing: ${labels.get(id) || character.name} (${id})`);
             for (const [name, value] of Object.entries(character.notes)) add(name, value);
         }
         for (const scene of draft.scenes) {
             lines.push(`Scene: ${scene.title}`);
-            add('Viewpoint', characterLabel(story?.characters ?? [], scene.pov));
+            add('Viewpoint', labels.get(scene.pov) ?? scene.pov);
             add('Chapter', scene.chapter);
             add('Target words', scene.target);
             add('Summary', scene.summary);
@@ -176,11 +184,13 @@ export function CharacterCopies({
     update,
     refreshing,
 }: Pick<EditorProps, 'p' | 'update'> & { refreshing: boolean }) {
-    return Object.entries(p.writing).map(([id, work]) => {
-        if (p.characters.some((c) => c.id === id)) return null;
-        const title = `Temporary writing for ${work.name || 'a missing character'}`;
+    const missing = Object.entries(p.writing).filter(([id]) => !p.labels.has(id));
+    const labels = characterLabels(missing.map(([id, work]) => ({ id, name: work.name })));
+    return missing.map(([id, work]) => {
+        const name = labels.get(id);
+        const title = `Temporary writing for ${name}`;
         function discard() {
-            if (!window.confirm(`Discard the temporary narrative and profile for ${work.name}?`)) return;
+            if (!window.confirm(`Discard the temporary narrative and profile for ${name}?`)) return;
             const writing = { ...p.writing };
             delete writing[id];
             update({ writing });
@@ -216,7 +226,7 @@ export function LocalCopies({ projects }: { projects: Summary[] }) {
         const verified = !list?.refresh && list?.listedIds && !list.listedIds.includes(id);
         if ((!entry.pending && !entry.draft && !entry.removal) || projects.some((project) => project.id === id))
             return null;
-        const title = entry.pending?.title || entry.saved?.title || `Project ${id}`;
+        const title = `${entry.pending?.title || entry.saved?.title || 'Project'} (#${id})`;
         return (
             <section key={id} className="paper mt-5 grid gap-3">
                 <h2>Unsaved work from {title}</h2>
@@ -267,7 +277,8 @@ function Autosave({
             }));
         }
         if (!title.trim()) return fail('Enter a working title.');
-        if (pending.characters.some((c) => !c.name.trim())) return fail('Enter a name for each character in Step 3.');
+        if (pending.characters.some((c) => blankName(c.name)))
+            return fail('Enter a name for each character in Step 3.');
         if (target && (!/^\d+$/.test(target) || !Number.isSafeInteger(Number(target))))
             return fail('Enter a whole number of target words.');
         const previous = new Map(saved.characters.map((c) => [c.id, c]));
@@ -358,9 +369,7 @@ export function useProject(project: SavedProject | null) {
     const p = values && {
         ...values,
         ...local,
-        scenes: local.scenes.map((s) =>
-            s.pov && !values.characters.some((c) => c.id === s.pov) ? { ...s, pov: '' } : s,
-        ),
+        labels: characterLabels(values.characters),
     };
     async function removeCharacter(character: string) {
         if (!saved || entry.pending || entry.refresh || entry.removal) return;

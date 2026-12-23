@@ -131,6 +131,7 @@ func TestMalformedCharacterChanges(t *testing.T) {
 		{"id": strings.ToUpper(id), "create": true, "name": "Kai"}, {"id": id, "name": "Kai"},
 		{"id": id, "create": "true", "name": "Kai"}, {"id": id, "create": true},
 		{"id": id, "create": false, "name": "\n\t "}, {"id": id, "create": true, "name": "　"},
+		{"id": id, "create": true, "name": "\ufeff"}, {"id": id, "create": false, "name": "\u0085\ufeff "},
 		{"id": id, "create": true, "name": "Kai", "role": nil}, {"id": id, "create": true, "name": "Kai", "arc_summary": 42},
 		{"id": id, "create": true, "name": "Kai", "profile": "temporary"}, {"id": id, "create": true, "name": "Kai", "project_id": 3},
 	} {

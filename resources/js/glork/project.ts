@@ -48,13 +48,27 @@ export const profile = [
 export const details = ['Scene plan', 'Objective', 'Opposition', 'Outcome', 'Dialogue ideas', 'Notes'];
 export type Notes = Record<string, string>;
 export type Character = { id: string; name: string } & Record<keyof typeof worksheet, string>;
-export function characterLabel(characters: Character[], id: string) {
-    const display = (c: Character) => c.name.trim().replace(/\s+/g, ' ') || 'Name required';
-    const character = characters.find((c) => c.id === id);
-    if (!character) return '';
-    const name = display(character);
-    const matches = characters.filter((c) => display(c) === name);
-    return matches.length > 1 ? `${name} (${matches.indexOf(character) + 1})` : name;
+export function blankName(name: string) {
+    return /^[\s\u0085]*$/u.test(name);
+}
+const reservedLabels = new Set(['Unassigned', 'No viewpoint', 'Unavailable', 'Viewpoint unavailable']);
+export function characterLabels(characters: Pick<Character, 'id' | 'name'>[]) {
+    const groups = Map.groupBy(characters, (c) => c.name.replace(/[\s\u0085]+/gu, ' ').trim() || 'Name required');
+    const labels = new Map<string, string>();
+    for (const [name, group] of groups) {
+        let number = 0;
+        for (const c of group) {
+            let label = name;
+            if (group.length > 1 || reservedLabels.has(name)) {
+                // A writer can use a numbered label as a literal name.
+                do {
+                    label = `${name} (${++number})`;
+                } while (groups.has(label));
+            }
+            labels.set(c.id, label);
+        }
+    }
+    return labels;
 }
 export function scene(id: string) {
     return { id, title: '', summary: '', chapter: '', pov: '', target: '', notes: {} as Notes };
@@ -102,7 +116,7 @@ export function draft() {
     };
 }
 export type Draft = ReturnType<typeof draft>;
-export type Project = Fields & Draft;
+export type Project = Fields & Draft & { labels: Map<string, string> };
 export function plotParts(p: Project, step: number) {
     return step === 2 ? p.brief : p.plot[step];
 }

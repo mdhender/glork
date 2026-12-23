@@ -99,7 +99,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
     const byTitle = Object.groupBy(projects, displayTitle);
     function projectLabel(item: Summary) {
         const title = displayTitle(item);
-        return byTitle[title]!.length > 1 ? `${title} (#${item.id})` : title;
+        return byTitle[title]!.length > 1 || / \(#\d+\)$/.test(title) ? `${title} (#${item.id})` : title;
     }
     const create = useHttp<{ title: string }, SavedProject>({ title: '' });
     const deletion = useHttp<{ version: number }>({ version: 0 });
@@ -498,7 +498,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                             <DeleteButton
                                                 key={saved?.version}
                                                 label="Delete project"
-                                                message={`Delete ${p.title} and all its planning material?`}
+                                                message={`Delete project #${id} “${p.title}” and all its planning material?`}
                                                 remove={() => void remove()}
                                             />
                                         </fieldset>

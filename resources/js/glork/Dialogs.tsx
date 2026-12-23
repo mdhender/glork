@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { blankName } from './project';
 
 export function CreateButton({
     title,
@@ -15,7 +16,7 @@ export function CreateButton({
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     async function submit() {
-        if (!value.trim() || busy) return;
+        if (blankName(value) || busy) return;
         setBusy(true);
         setError('');
         let id = retryId;
@@ -83,7 +84,7 @@ export function CreateButton({
                     <button disabled={busy} onClick={() => dialog.current?.close()}>
                         Cancel
                     </button>
-                    <button className="primary" disabled={busy || !value.trim()} onClick={() => void submit()}>
+                    <button className="primary" disabled={busy || blankName(value)} onClick={() => void submit()}>
                         {busy ? 'Creating…' : retryId ? 'Retry' : 'Create'}
                     </button>
                 </div>
