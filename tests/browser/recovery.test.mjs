@@ -846,7 +846,7 @@ test('literal and reserved names stay distinct in references, confirmation and v
     assert.equal(await field(page, 'Viewpoint').inputValue(), characters[3].id);
 });
 
-test('closed selectors distinguish equivalent Unicode spellings without rewriting them', async (t) => {
+test('closed selectors distinguish names that normalize to the same spelling', async (t) => {
     async function checkSelection(select, label) {
         assert.equal(await select.locator('option:checked').textContent(), label);
         const visible = select.locator('..').locator('span');
@@ -868,7 +868,7 @@ test('closed selectors distinguish equivalent Unicode spellings without rewritin
         const label = `Albatross Café (#${projectId})`;
         await checkSelection(selector, label);
     }
-    assert.equal((await readProject(page, url)).title, 'Albatross Cafe\u0301');
+    assert.equal((await readProject(page, url)).title, 'Albatross Café');
     await page.setViewportSize({ width: 1360, height: 900 });
     await button(page, 'Characters').click();
     const names = ['Éva Alexandra Montague', 'E\u0301va Alexandra Montague'];
@@ -877,7 +877,7 @@ test('closed selectors distinguish equivalent Unicode spellings without rewritin
     const characters = worksheets(url);
     assert.deepEqual(
         characters.map((c) => c.name),
-        names,
+        [names[0], names[0]],
     );
     await button(page, 'Scenes').click();
     await button(page, '+ Add scene').click();
@@ -912,8 +912,9 @@ test('titles and names reject invisible input without stripping embedded formatt
         '\u2800',
         ' \u2800\u200b\u2800',
         '\ufffc',
-        '\ufffc\ufffc',
-        ' \ufffc\u200b',
+        '\u3164',
+        '?!',
+        '👩‍🚀',
     ]) {
         await field(page, 'Character name').fill(blank);
         assert.ok(await button(page, 'Create').isDisabled());
@@ -929,40 +930,6 @@ test('titles and names reject invisible input without stripping embedded formatt
     await page.reload();
     assert.equal(await field(page, 'Name').inputValue(), '雪\u200b星\u2800光');
     assert.equal(await page.getByLabel('Current project').locator('option:checked').textContent(), 'Snow\u200bfall');
-});
-
-test('object replacement characters cannot hide a namesake or identify a worksheet alone', async (t) => {
-    const page = await project(t, 'Lantern');
-    const url = page.url();
-    await button(page, 'Characters').click();
-    for (const name of ['Ari', 'A\ufffcri']) await addCharacter(page, name);
-    await saved(page);
-    await page.reload();
-    const characters = worksheets(url);
-    assert.deepEqual(
-        characters.map((c) => c.name),
-        ['Ari', 'A\ufffcri'],
-    );
-    for (const [i, step] of ['3. Foundations', '5. Narratives', '7. Profiles'].entries()) {
-        await button(page, step).click();
-        await page.waitForURL(`**/steps/${3 + 2 * i}`);
-        await button(page, 'A\ufffcri (2)').click();
-        await button(page, 'Delete character').click();
-        assert.match(await page.getByRole('dialog').innerText(), /Delete A\ufffcri \(2\) and/);
-        await button(page, 'Cancel').click();
-        await field(page, 'Name').fill('\ufffc');
-        await page.getByText('Enter a name for each character in Step 3.').waitFor();
-        assert.ok(await button(page, 'Name required').isVisible());
-        await field(page, 'Name').fill('A\ufffcri');
-        await saved(page);
-    }
-    await button(page, 'Scenes').click();
-    await button(page, '+ Add scene').click();
-    const viewpoint = field(page, 'Viewpoint');
-    for (const [i, character] of characters.entries()) {
-        await viewpoint.selectOption(character.id);
-        assert.equal(await viewpoint.locator('..').locator('span').innerText(), `${character.name} (${i + 1})`);
-    }
 });
 
 test('temporary narratives, profiles and reordered plans follow IDs through rename and removal', async (t) => {

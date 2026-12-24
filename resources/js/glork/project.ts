@@ -48,8 +48,9 @@ export const profile = [
 export const details = ['Scene plan', 'Objective', 'Opposition', 'Outcome', 'Dialogue ideas', 'Notes'];
 export type Notes = Record<string, string>;
 export type Character = { id: string; name: string } & Record<keyof typeof worksheet, string>;
+// Mirrors the server: an identifier needs a visible letter or digit.
 export function blankName(name: string) {
-    return !nameKey(name);
+    return !/[\p{L}\p{N}]/u.test(name.replace(/\p{Default_Ignorable_Code_Point}/gu, ''));
 }
 export function displayName(name: string) {
     return name
@@ -60,9 +61,7 @@ export function displayName(name: string) {
 // Ignore formatting for comparison only. Joiners can be meaningful in the displayed spelling.
 export function nameKey(name: string) {
     return displayName(
-        name
-            .replace(/\p{White_Space}+/gu, ' ')
-            .replace(/[\u2800\ufffc\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, ''),
+        name.replace(/\p{White_Space}+/gu, ' ').replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, ''),
     );
 }
 const reservedLabels = new Set(['Unassigned', 'No viewpoint', 'Unavailable', 'Viewpoint unavailable']);

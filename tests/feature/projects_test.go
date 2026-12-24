@@ -15,7 +15,7 @@ func TestFirstProject(t *testing.T) {
 	c := tests.New(t)
 	c.Get("/").AssertOK().AssertInertia("Glork").
 		AssertPropCount("projects", 0).AssertPropCount("archived", 0).AssertProp("project", nil)
-	for _, title := range []string{"   ", "\ufeff", "\u200b", "\u2800", "\ufffc", "\u0085\u2060\u200d　"} {
+	for _, title := range []string{"   ", "\ufeff", "\u200b", "\u2800", "\ufffc", "\u3164", "?!", "👩‍🚀", "\u0085\u2060\u200d　"} {
 		c.PostJSON("/projects", map[string]string{"title": title}).AssertInvalid("title")
 	}
 	c.AssertDatabaseCount("projects", 0)
@@ -30,6 +30,8 @@ func TestFirstProject(t *testing.T) {
 	for i := range 10 {
 		page.AssertProp(fmt.Sprintf("project.progress.%d", i), "Not started")
 	}
+	c.PostJSON("/projects", map[string]string{"title": "Cafe\u0301 ⠀ 7"}).AssertCreated().AssertJSONPath("title", "Café ⠀ 7")
+	c.AssertDatabaseHas("projects", db.Values{"title": "Café ⠀ 7"})
 }
 
 func TestProjectCreationRetry(t *testing.T) {

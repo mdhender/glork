@@ -295,14 +295,15 @@ function Autosave({
         const previous = new Map(saved.characters.map((c) => [c.id, c]));
         const changes = pending.characters.flatMap((c) => {
             const before = previous.get(c.id);
-            if (before && before.name === c.name && worksheetKeys.every((key) => before[key] === c[key])) return [];
-            return [{ ...c, create: !before }];
+            const name = c.name.normalize();
+            if (before && before.name === name && worksheetKeys.every((key) => before[key] === c[key])) return [];
+            return [{ ...c, name, create: !before }];
         });
         change(id, (e) => ({ ...e, saving: true }));
         request.transform(() => ({
             version,
             character_changes: changes.length ? changes : undefined,
-            title,
+            title: title.normalize(),
             premise,
             initial_situation: brief[0],
             first_turn: brief[1],

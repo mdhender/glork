@@ -22,7 +22,7 @@ export function CreateButton({
         let id = retryId;
         try {
             id ??= crypto.randomUUID();
-            const validationError = await create(value.trim(), id);
+            const validationError = await create(value.trim().normalize(), id);
             if (validationError) {
                 setError(validationError);
                 return;

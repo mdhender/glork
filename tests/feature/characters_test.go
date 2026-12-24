@@ -121,7 +121,7 @@ func TestMalformedCharacterChanges(t *testing.T) {
 	path := fmt.Sprintf("/projects/%d", p.ID)
 	id := "efbf799e-7b82-43c1-988f-7106d8d79f19"
 	data := db.Values{"title": "Changed", "version": 1, "progress": p.Progress.V, "archived": false}
-	valid := db.Values{"id": id, "create": true, "name": "Kai"}
+	valid := db.Values{"id": id, "create": true, "name": "Ke\u0301a"}
 	for _, bad := range []any{nil, false, "bad", db.Values{}, []any{nil}, []db.Values{valid, valid}} {
 		data["character_changes"] = bad
 		c.PutJSON(path, data).AssertStatus(422)
@@ -135,7 +135,8 @@ func TestMalformedCharacterChanges(t *testing.T) {
 		{"id": id, "create": true, "name": "\u200b"}, {"id": id, "create": false, "name": " \u200d\u2060　"},
 		{"id": id, "create": true, "name": "\ufe0f\u034f"},
 		{"id": id, "create": true, "name": "\u2800"},
-		{"id": id, "create": true, "name": "\ufffc"},
+		{"id": id, "create": true, "name": "\ufffc"}, {"id": id, "create": true, "name": "\u3164"},
+		{"id": id, "create": true, "name": "?!"}, {"id": id, "create": true, "name": "👩‍🚀"},
 		{"id": id, "create": true, "name": "Kai", "role": nil}, {"id": id, "create": true, "name": "Kai", "arc_summary": 42},
 		{"id": id, "create": true, "name": "Kai", "profile": "temporary"}, {"id": id, "create": true, "name": "Kai", "project_id": 3},
 	} {
@@ -157,6 +158,6 @@ func TestMalformedCharacterChanges(t *testing.T) {
 		}
 		c.PutJSON(path, data).AssertInvalid("character_changes.1.name")
 	}
-	c.Get(path).AssertProp("project.version", 2).AssertProp("project.premise", "").AssertProp("project.characters.0.name", "Kai")
+	c.Get(path).AssertProp("project.version", 2).AssertProp("project.premise", "").AssertProp("project.characters.0.name", "Kéa")
 	c.AssertDatabaseCount("character_ids", 1)
 }

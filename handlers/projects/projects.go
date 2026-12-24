@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
+	"golang.org/x/text/unicode/norm"
 
 	"app/actions"
 	"app/models"
@@ -100,7 +101,7 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	p := models.NewProject(f.Title)
+	p := models.NewProject(norm.NFC.String(f.Title))
 	p.CreationID = f.CreationID
 	if err := model.Create(r, &p); err != nil {
 		if f.CreationID == nil || !db.IsUniqueViolation(err) {
@@ -165,7 +166,7 @@ func Update(r *web.Request) *web.Response {
 		return invalid
 	}
 	p, err := actions.SaveProject(r, id, f.Version, db.Values{
-		"title": f.Title, "author": f.Author, "genre": f.Genre, "target_words": f.TargetWords, "notes": f.Notes,
+		"title": norm.NFC.String(f.Title), "author": f.Author, "genre": f.Genre, "target_words": f.TargetWords, "notes": f.Notes,
 		"premise": f.Premise, "initial_situation": f.InitialSituation, "first_turn": f.FirstTurn,
 		"second_turn": f.SecondTurn, "third_turn": f.ThirdTurn, "resolution": f.Resolution,
 		"archived": *f.Archived, "progress": db.NewJSON(f.Progress),
@@ -183,11 +184,11 @@ func visibleTitle(_ context.Context, field validation.Field) error {
 	return nil
 }
 
+// An identifier needs a visible letter or digit. Hangul fillers are letters that render blank.
 func blankName(name string) bool {
-	return strings.TrimFunc(name, func(r rune) bool {
-		return r == '\u2800' || r == '\ufffc' || unicode.IsSpace(r) ||
-			unicode.In(r, unicode.Cc, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
-	}) == ""
+	return !strings.ContainsFunc(name, func(r rune) bool {
+		return (unicode.IsLetter(r) || unicode.IsNumber(r)) && !unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r)
+	})
 }
 
 // Check the JSON types before Laravel can coerce form-style booleans or indexed objects.
@@ -222,6 +223,9 @@ func characterChanges(input validation.Sometimes[any]) ([]actions.CharacterChang
 				text, ok := value.(string)
 				if !ok {
 					return nil, web.Invalid(key+"."+field, "Expected text.")
+				}
+				if field == "name" {
+					text = norm.NFC.String(text)
 				}
 				fields[field] = text
 			default:
