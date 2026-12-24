@@ -135,6 +135,7 @@ func TestMalformedCharacterChanges(t *testing.T) {
 		{"id": id, "create": true, "name": "\u200b"}, {"id": id, "create": false, "name": " \u200d\u2060　"},
 		{"id": id, "create": true, "name": "\ufe0f\u034f"},
 		{"id": id, "create": true, "name": "\u2800"},
+		{"id": id, "create": true, "name": "\ufffc"},
 		{"id": id, "create": true, "name": "Kai", "role": nil}, {"id": id, "create": true, "name": "Kai", "arc_summary": 42},
 		{"id": id, "create": true, "name": "Kai", "profile": "temporary"}, {"id": id, "create": true, "name": "Kai", "project_id": 3},
 	} {
@@ -149,7 +150,7 @@ func TestMalformedCharacterChanges(t *testing.T) {
 	data["character_changes"] = []db.Values{valid}
 	c.PutJSON(path, data).AssertOK()
 	data["version"], data["premise"] = 2, "Should roll back"
-	for _, name := range []string{"\u200b", " \u2800\u200b"} {
+	for _, name := range []string{"\u200b", " \u2800\u200b", "\ufffc\ufffc", " \u200b\ufffc"} {
 		data["character_changes"] = []db.Values{
 			{"id": uuid.NewV4().String(), "create": true, "name": "Ana"},
 			{"id": id, "create": false, "name": name},

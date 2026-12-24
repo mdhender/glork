@@ -35,13 +35,12 @@ type Change = (id: number, apply: (entry: Entry) => Entry) => void;
 const Workspace = createContext<{ entries: Entries; change: Change } | null>(null);
 const listing = 0;
 
-// Keep a label for recovery even if a later read no longer includes the character.
-function confirmed(entry: Entry, saved: SavedProject, currentRead = false) {
-    if (entry.saved && entry.saved.version > saved.version) return entry;
-    if (!entry.draft) return { ...entry, saved };
+// Recovery follows the worksheet list the writer sees, not snapshots behind a deletion lock.
+function reconcileDraft(entry: Entry, currentRead = false): Entry {
+    const characters = entry.pending?.characters ?? entry.saved?.characters;
+    if (!entry.draft || !characters || entry.removal) return entry;
     const writing = { ...entry.draft.writing };
-    // A read can advance the saved snapshot while the writer still sees the pending worksheets.
-    const labels = characterLabels(entry.pending?.characters ?? saved.characters);
+    const labels = characterLabels(characters);
     // Keep the worksheet's number. A later generation may reuse its label, so persist
     // a separate copy suffix rather than renumbering drafts when one is discarded.
     const used = new Set(Array.from(labels.values(), nameKey));
@@ -62,7 +61,7 @@ function confirmed(entry: Entry, saved: SavedProject, currentRead = false) {
     if (currentRead && !entry.pending) {
         scenes = scenes.map((s) => (s.pov && !labels.has(s.pov) ? { ...s, pov: '' } : s));
     }
-    return { ...entry, saved, draft: { ...entry.draft, writing, scenes } };
+    return { ...entry, draft: { ...entry.draft, writing, scenes } };
 }
 
 function refreshPage(id: number, change: Change) {
@@ -113,11 +112,11 @@ export function WorkspaceLayout({ children }: { children: ReactNode }) {
                         : e;
                 }
                 if (e.saved && e.saved.version > saved.version) return e;
-                return {
-                    ...confirmed(e, saved, current),
-                    refresh: current ? undefined : e.refresh,
-                    removal: current && e.removal !== 'pending' ? undefined : e.removal,
-                };
+                if (!current) return { ...e, saved };
+                return reconcileDraft(
+                    { ...e, saved, refresh: undefined, removal: e.removal === 'pending' ? 'pending' : undefined },
+                    true,
+                );
             });
         });
         const stopHistory = router.on('navigate', ({ detail }) => {
@@ -333,12 +332,15 @@ function Autosave({
             if (result?.id !== id || result.version !== version + 1 || !result.characters)
                 return fail(unconfirmed, true);
             // A newer edit must use the acknowledged version, not the one we just sent.
-            change(id, (e) => ({
-                ...confirmed(e, result),
-                refresh: undefined,
-                saving: false,
-                pending: e.pending && e.pending !== pending ? { ...e.pending, base: result } : undefined,
-            }));
+            change(id, (e) =>
+                reconcileDraft({
+                    ...e,
+                    saved: e.saved && e.saved.version > result.version ? e.saved : result,
+                    refresh: undefined,
+                    saving: false,
+                    pending: e.pending && e.pending !== pending ? { ...e.pending, base: result } : undefined,
+                }),
+            );
         } catch {
             if (status === 404) {
                 change(id, (e) => ({ ...e, saving: false, missing: true }));
@@ -402,16 +404,16 @@ export function useProject(project: SavedProject | null) {
             )
                 throw new Error('Unconfirmed removal');
             change(id, (e) => {
-                const latest = confirmed(e, result);
-                const writing = { ...latest.draft?.writing };
+                const writing = { ...e.draft?.writing };
                 delete writing[character];
                 const scenes = e.draft?.scenes.map((s) => (s.pov === character ? { ...s, pov: '' } : s)) ?? [];
-                return {
-                    ...latest,
+                return reconcileDraft({
+                    ...e,
+                    saved: e.saved && e.saved.version > result.version ? e.saved : result,
                     removal: undefined,
                     refresh: undefined,
                     draft: e.draft && keepDraft({ ...e.draft, writing, scenes }),
-                };
+                });
             });
         } catch {
             change(id, (e) => ({ ...e, removal: status === 409 || status === 404 ? 'rejected' : 'uncertain' }));
@@ -420,12 +422,11 @@ export function useProject(project: SavedProject | null) {
     function edit(changeSet: Partial<Fields>) {
         if (!saved || !values) return;
         // A read can advance the recovery copy, but only our own save can advance a pending edit's base.
-        change(id, (e) => ({
-            ...e,
-            saved,
-            pending: { ...values, ...changeSet, base: e.pending?.base ?? saved },
-            error: undefined,
-        }));
+        change(id, (e) => {
+            const pending = { ...values, ...changeSet, base: e.pending?.base ?? saved };
+            const next = { ...e, saved, pending, error: undefined };
+            return changeSet.characters ? reconcileDraft(next) : next;
+        });
     }
     function update(changeSet: Partial<Draft>) {
         change(id, (e) => {

@@ -892,8 +892,10 @@ test('closed selectors distinguish equivalent Unicode spellings without rewritin
 test('titles and names reject invisible input without stripping embedded formatting', async (t) => {
     const page = await project(t, 'White space');
     await button(page, '+ New project').click();
-    await field(page, 'Working title').fill('\u2800');
-    assert.ok(await button(page, 'Create').isDisabled());
+    for (const blank of ['\u2800', '\ufffc', '\ufffc \u200b\ufffc']) {
+        await field(page, 'Working title').fill(blank);
+        assert.ok(await button(page, 'Create').isDisabled());
+    }
     await button(page, 'Cancel').click();
     await button(page, 'Project settings').click();
     await field(page, 'Working title').fill('\u200b');
@@ -909,6 +911,9 @@ test('titles and names reject invisible input without stripping embedded formatt
         '\ufe0f\u034f',
         '\u2800',
         ' \u2800\u200b\u2800',
+        '\ufffc',
+        '\ufffc\ufffc',
+        ' \ufffc\u200b',
     ]) {
         await field(page, 'Character name').fill(blank);
         assert.ok(await button(page, 'Create').isDisabled());
@@ -924,6 +929,40 @@ test('titles and names reject invisible input without stripping embedded formatt
     await page.reload();
     assert.equal(await field(page, 'Name').inputValue(), '雪\u200b星\u2800光');
     assert.equal(await page.getByLabel('Current project').locator('option:checked').textContent(), 'Snow\u200bfall');
+});
+
+test('object replacement characters cannot hide a namesake or identify a worksheet alone', async (t) => {
+    const page = await project(t, 'Lantern');
+    const url = page.url();
+    await button(page, 'Characters').click();
+    for (const name of ['Ari', 'A\ufffcri']) await addCharacter(page, name);
+    await saved(page);
+    await page.reload();
+    const characters = worksheets(url);
+    assert.deepEqual(
+        characters.map((c) => c.name),
+        ['Ari', 'A\ufffcri'],
+    );
+    for (const [i, step] of ['3. Foundations', '5. Narratives', '7. Profiles'].entries()) {
+        await button(page, step).click();
+        await page.waitForURL(`**/steps/${3 + 2 * i}`);
+        await button(page, 'A\ufffcri (2)').click();
+        await button(page, 'Delete character').click();
+        assert.match(await page.getByRole('dialog').innerText(), /Delete A\ufffcri \(2\) and/);
+        await button(page, 'Cancel').click();
+        await field(page, 'Name').fill('\ufffc');
+        await page.getByText('Enter a name for each character in Step 3.').waitFor();
+        assert.ok(await button(page, 'Name required').isVisible());
+        await field(page, 'Name').fill('A\ufffcri');
+        await saved(page);
+    }
+    await button(page, 'Scenes').click();
+    await button(page, '+ Add scene').click();
+    const viewpoint = field(page, 'Viewpoint');
+    for (const [i, character] of characters.entries()) {
+        await viewpoint.selectOption(character.id);
+        assert.equal(await viewpoint.locator('..').locator('span').innerText(), `${character.name} (${i + 1})`);
+    }
 });
 
 test('temporary narratives, profiles and reordered plans follow IDs through rename and removal', async (t) => {
@@ -1149,7 +1188,7 @@ test('recovery keeps worksheet labels when the second namesake was drafted first
     assert.equal(await field(page, 'Name').inputValue(), 'Way (1)');
 });
 
-test('a read behind a failed edit cannot renumber the writer’s recovery copies', async (t) => {
+async function draftedNamesakes(t) {
     const page = await project(t, 'Arbor');
     const url = page.url();
     await button(page, 'Characters').click();
@@ -1164,6 +1203,12 @@ test('a read behind a failed edit cannot renumber the writer’s recovery copies
     await button(page, '7. Profiles').click();
     await field(page, 'History').fill('Third past');
     await button(page, '3. Foundations').click();
+    await field(page, 'Role').waitFor();
+    return { page, url, ids };
+}
+
+test('a read behind a failed edit cannot renumber the writer’s recovery copies', async (t) => {
+    const { page, url, ids } = await draftedNamesakes(t);
     await page.route(url, (route) => route.abort(), { times: 1 });
     await field(page, 'Role').fill('Unsent');
     await page.getByText('Save not confirmed').waitFor();
@@ -1187,8 +1232,14 @@ test('a read behind a failed edit cannot renumber the writer’s recovery copies
     await field(page, 'Role').waitFor();
     await discardEdits(page);
     await saved(page);
+    await discardSecondWay(page, 2);
+    assert.equal(await field(page, 'Temporary writing for Way (1)').inputValue(), 'Narrative: Route 1\n\nend  ');
+});
+
+async function discardSecondWay(page, route) {
     const copy = (n) => field(page, `Temporary writing for Way (${n})`);
-    assert.equal(await copy(2).inputValue(), 'Narrative: Route 2\n\nend  ');
+    const third = 'Narrative: Route 3\n\nend  \n\nHistory: Third past';
+    assert.equal(await copy(2).inputValue(), route === 2 ? 'Narrative: Route 2\n\nend  ' : third);
     const prompt = page.waitForEvent('dialog');
     const click = page
         .locator('section')
@@ -1200,8 +1251,65 @@ test('a read behind a failed edit cannot renumber the writer’s recovery copies
     await dialog.accept();
     await click;
     assert.equal(await copy(2).count(), 0);
-    assert.equal(await copy(1).inputValue(), 'Narrative: Route 1\n\nend  ');
-    assert.equal(await copy(3).inputValue(), 'Narrative: Route 3\n\nend  \n\nHistory: Third past');
+    if (route === 2) assert.equal(await copy(3).inputValue(), third);
+}
+
+async function deleteWorksheets(other, url, ids) {
+    await other.goto(`${url}/steps/3`);
+    for (const id of ids) {
+        const removed = other.waitForResponse(`${url}/characters/${id}`);
+        await button(other, 'Delete character').click();
+        await button(other, 'Confirm deletion').click();
+        assert.equal((await removed).status(), 200);
+        await saved(other);
+    }
+}
+
+test('a failed rename renumbers all drafts even without an intervening read', async (t) => {
+    const { page, url, ids } = await draftedNamesakes(t);
+    await button(page, '5. Narratives').click();
+    await button(page, 'Way (1)').click();
+    await page.route(url, (route) => route.abort(), { times: 1 });
+    await field(page, 'Name').fill('Juniper');
+    await page.getByText('Save not confirmed').waitFor();
+    for (const [i, label] of ['Juniper', 'Way (1)', 'Way (2)'].entries()) {
+        await button(page, label).click();
+        assert.equal(await field(page, 'Narrative').inputValue(), `Route ${i + 1}\n\nend  `);
+    }
+    await deleteWorksheets(await page.context().newPage(), url, ids);
+    await discardEdits(page);
+    await saved(page);
+    await discardSecondWay(page, 3);
+    assert.equal(await field(page, 'Temporary writing for Juniper').inputValue(), 'Narrative: Route 1\n\nend  ');
+    assert.equal(await field(page, 'Temporary writing for Way (1)').inputValue(), 'Narrative: Route 2\n\nend  ');
+});
+
+test('history reads behind the deletion lock cannot relabel surviving drafts', async (t) => {
+    const { page, url, ids } = await draftedNamesakes(t);
+    const held = Promise.withResolvers();
+    await page.route(`${url}/characters/${ids[0]}`, async (route) => {
+        held.resolve({ route, response: await route.fetch() });
+    });
+    await button(page, 'Way (1)').click();
+    await button(page, 'Delete character').click();
+    await button(page, 'Confirm deletion').click();
+    const { route, response } = await held.promise;
+    assert.equal(response.status(), 200);
+    for (const [step, remaining] of [
+        [7, 2],
+        [3, 0],
+    ]) {
+        const read = page.waitForResponse(`${url}/steps/${step}`);
+        if (step === 7) await page.goBack();
+        else await page.goForward();
+        assert.equal((await (await read).json()).props.project.characters.length, remaining);
+        await page.getByText('Deleting character…').waitFor();
+        if (remaining) await deleteWorksheets(await page.context().newPage(), url, ids.slice(1));
+    }
+    await route.fulfill({ response });
+    await saved(page);
+    await discardSecondWay(page, 2);
+    assert.equal(await page.locator('main textarea[readonly]').count(), 1);
 });
 
 test('missing namesakes have distinct recovery headings and discard prompts', async (t) => {

@@ -60,7 +60,9 @@ export function displayName(name: string) {
 // Ignore formatting for comparison only. Joiners can be meaningful in the displayed spelling.
 export function nameKey(name: string) {
     return displayName(
-        name.replace(/\p{White_Space}+/gu, ' ').replace(/[\u2800\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, ''),
+        name
+            .replace(/\p{White_Space}+/gu, ' ')
+            .replace(/[\u2800\ufffc\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, ''),
     );
 }
 const reservedLabels = new Set(['Unassigned', 'No viewpoint', 'Unavailable', 'Viewpoint unavailable']);
