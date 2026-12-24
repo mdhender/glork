@@ -40,7 +40,8 @@ function confirmed(entry: Entry, saved: SavedProject, currentRead = false) {
     if (entry.saved && entry.saved.version > saved.version) return entry;
     if (!entry.draft) return { ...entry, saved };
     const writing = { ...entry.draft.writing };
-    const labels = characterLabels(saved.characters);
+    // A read can advance the saved snapshot while the writer still sees the pending worksheets.
+    const labels = characterLabels(entry.pending?.characters ?? saved.characters);
     // Keep the worksheet's number. A later generation may reuse its label, so persist
     // a separate copy suffix rather than renumbering drafts when one is discarded.
     const used = new Set(Array.from(labels.values(), nameKey));

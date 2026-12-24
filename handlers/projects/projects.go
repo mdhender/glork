@@ -185,7 +185,8 @@ func visibleTitle(_ context.Context, field validation.Field) error {
 
 func blankName(name string) bool {
 	return strings.TrimFunc(name, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
+		return r == '\u2800' || unicode.IsSpace(r) ||
+			unicode.In(r, unicode.Cc, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
 	}) == ""
 }
 

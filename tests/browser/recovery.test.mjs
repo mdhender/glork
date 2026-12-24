@@ -891,6 +891,10 @@ test('closed selectors distinguish equivalent Unicode spellings without rewritin
 
 test('titles and names reject invisible input without stripping embedded formatting', async (t) => {
     const page = await project(t, 'White space');
+    await button(page, '+ New project').click();
+    await field(page, 'Working title').fill('\u2800');
+    assert.ok(await button(page, 'Create').isDisabled());
+    await button(page, 'Cancel').click();
     await button(page, 'Project settings').click();
     await field(page, 'Working title').fill('\u200b');
     await page.getByText('Enter a working title.').waitFor();
@@ -898,7 +902,14 @@ test('titles and names reject invisible input without stripping embedded formatt
     await saved(page);
     await button(page, 'Characters').click();
     await button(page, '+ Add character').click();
-    for (const blank of ['\u0085\ufeff ', '\u200b', '\u2060\u200d　', '\ufe0f\u034f']) {
+    for (const blank of [
+        '\u0085\ufeff ',
+        '\u200b',
+        '\u2060\u200d　',
+        '\ufe0f\u034f',
+        '\u2800',
+        ' \u2800\u200b\u2800',
+    ]) {
         await field(page, 'Character name').fill(blank);
         assert.ok(await button(page, 'Create').isDisabled());
     }
@@ -908,10 +919,10 @@ test('titles and names reject invisible input without stripping embedded formatt
     await field(page, 'Name').fill('\u0085');
     await page.getByText('Enter a name for each character in Step 3.').waitFor();
     assert.equal(await field(page, 'Name').inputValue(), '\u0085');
-    await field(page, 'Name').fill('雪\u200b星');
+    await field(page, 'Name').fill('雪\u200b星\u2800光');
     await saved(page);
     await page.reload();
-    assert.equal(await field(page, 'Name').inputValue(), '雪\u200b星');
+    assert.equal(await field(page, 'Name').inputValue(), '雪\u200b星\u2800光');
     assert.equal(await page.getByLabel('Current project').locator('option:checked').textContent(), 'Snow\u200bfall');
 });
 
@@ -1136,6 +1147,61 @@ test('recovery keeps worksheet labels when the second namesake was drafted first
     assert.equal(await copy(2).count(), 0);
     assert.match(await copy(3).inputValue(), /route 3/);
     assert.equal(await field(page, 'Name').inputValue(), 'Way (1)');
+});
+
+test('a read behind a failed edit cannot renumber the writer’s recovery copies', async (t) => {
+    const page = await project(t, 'Arbor');
+    const url = page.url();
+    await button(page, 'Characters').click();
+    for (let i = 0; i < 3; i++) await addCharacter(page, 'Way');
+    await saved(page);
+    const ids = worksheets(url).map((c) => c.id);
+    await button(page, '5. Narratives').click();
+    for (const n of [1, 2, 3]) {
+        await button(page, `Way (${n})`).click();
+        await field(page, 'Narrative').fill(`Route ${n}\n\nend  `);
+    }
+    await button(page, '7. Profiles').click();
+    await field(page, 'History').fill('Third past');
+    await button(page, '3. Foundations').click();
+    await page.route(url, (route) => route.abort(), { times: 1 });
+    await field(page, 'Role').fill('Unsent');
+    await page.getByText('Save not confirmed').waitFor();
+
+    const other = await page.context().newPage();
+    await other.goto(`${url}/steps/3`);
+    for (const [i, id] of ids.entries()) {
+        const removed = other.waitForResponse((r) => r.url() === `${url}/characters/${id}`);
+        await button(other, 'Delete character').click();
+        await button(other, 'Confirm deletion').click();
+        assert.equal((await removed).status(), 200);
+        await saved(other);
+        if (i === 0) {
+            await button(page, '5. Narratives').click();
+            await field(page, 'Narrative').waitFor();
+            await button(page, 'Way (2)').click();
+            assert.equal(await field(page, 'Narrative').inputValue(), 'Route 2\n\nend  ');
+        }
+    }
+    await button(page, '3. Foundations').click();
+    await field(page, 'Role').waitFor();
+    await discardEdits(page);
+    await saved(page);
+    const copy = (n) => field(page, `Temporary writing for Way (${n})`);
+    assert.equal(await copy(2).inputValue(), 'Narrative: Route 2\n\nend  ');
+    const prompt = page.waitForEvent('dialog');
+    const click = page
+        .locator('section')
+        .filter({ has: copy(2) })
+        .getByRole('button')
+        .click();
+    const dialog = await prompt;
+    assert.match(dialog.message(), /for Way \(2\)\?/);
+    await dialog.accept();
+    await click;
+    assert.equal(await copy(2).count(), 0);
+    assert.equal(await copy(1).inputValue(), 'Narrative: Route 1\n\nend  ');
+    assert.equal(await copy(3).inputValue(), 'Narrative: Route 3\n\nend  \n\nHistory: Third past');
 });
 
 test('missing namesakes have distinct recovery headings and discard prompts', async (t) => {
