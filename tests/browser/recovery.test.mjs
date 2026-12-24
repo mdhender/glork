@@ -846,20 +846,73 @@ test('literal and reserved names stay distinct in references, confirmation and v
     assert.equal(await field(page, 'Viewpoint').inputValue(), characters[3].id);
 });
 
-test('Unicode whitespace alone cannot create or rename a character', async (t) => {
+test('closed selectors distinguish equivalent Unicode spellings without rewriting them', async (t) => {
+    async function checkSelection(select, label) {
+        assert.equal(await select.locator('option:checked').textContent(), label);
+        const visible = select.locator('..').locator('span');
+        assert.equal(await visible.innerText(), label);
+        assert.ok(await visible.isVisible());
+        assert.ok(
+            await visible.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
+        );
+    }
+    const first = await project(t, 'Albatross Café');
+    const page = await project(t, 'Albatross Cafe\u0301');
+    const url = page.url();
+    const id = url.split('/').pop();
+    await page.setViewportSize({ width: 320, height: 720 });
+    const selector = page.getByLabel('Current project');
+    for (const projectId of [first.url().split('/').pop(), id]) {
+        await selector.selectOption(projectId);
+        await page.waitForURL(`/projects/${projectId}`);
+        const label = `Albatross Café (#${projectId})`;
+        await checkSelection(selector, label);
+    }
+    assert.equal((await readProject(page, url)).title, 'Albatross Cafe\u0301');
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await button(page, 'Characters').click();
+    const names = ['Éva Alexandra Montague', 'E\u0301va Alexandra Montague'];
+    for (const name of names) await addCharacter(page, name);
+    await saved(page);
+    const characters = worksheets(url);
+    assert.deepEqual(
+        characters.map((c) => c.name),
+        names,
+    );
+    await button(page, 'Scenes').click();
+    await button(page, '+ Add scene').click();
+    for (const [i, character] of characters.entries()) {
+        const viewpoint = field(page, 'Viewpoint');
+        await viewpoint.selectOption(character.id);
+        const label = `${names[0]} (${i + 1})`;
+        await checkSelection(viewpoint, label);
+    }
+});
+
+test('titles and names reject invisible input without stripping embedded formatting', async (t) => {
     const page = await project(t, 'White space');
+    await button(page, 'Project settings').click();
+    await field(page, 'Working title').fill('\u200b');
+    await page.getByText('Enter a working title.').waitFor();
+    await field(page, 'Working title').fill('Snow\u200bfall');
+    await saved(page);
     await button(page, 'Characters').click();
     await button(page, '+ Add character').click();
-    await field(page, 'Character name').fill('\u0085\ufeff ');
-    assert.ok(await button(page, 'Create').isDisabled());
+    for (const blank of ['\u0085\ufeff ', '\u200b', '\u2060\u200d　', '\ufe0f\u034f']) {
+        await field(page, 'Character name').fill(blank);
+        assert.ok(await button(page, 'Create').isDisabled());
+    }
     await button(page, 'Cancel').click();
     await addCharacter(page, '雪');
     await saved(page);
     await field(page, 'Name').fill('\u0085');
     await page.getByText('Enter a name for each character in Step 3.').waitFor();
     assert.equal(await field(page, 'Name').inputValue(), '\u0085');
-    await field(page, 'Name').fill('雪星');
+    await field(page, 'Name').fill('雪\u200b星');
     await saved(page);
+    await page.reload();
+    assert.equal(await field(page, 'Name').inputValue(), '雪\u200b星');
+    assert.equal(await page.getByLabel('Current project').locator('option:checked').textContent(), 'Snow\u200bfall');
 });
 
 test('temporary narratives, profiles and reordered plans follow IDs through rename and removal', async (t) => {
@@ -1041,6 +1094,50 @@ test('editing a different scene during failed refresh preserves an unconfirmed v
     await page.getByText(/Viewpoint: Harbor/).waitFor();
 });
 
+test('recovery keeps worksheet labels when the second namesake was drafted first', async (t) => {
+    const page = await project(t, 'Night roads');
+    const url = page.url();
+    await button(page, 'Characters').click();
+    for (const name of ['Way', 'Way', 'Way (1)']) await addCharacter(page, name);
+    await saved(page);
+    for (const n of [3, 2]) {
+        await button(page, `Way (${n})`).click();
+        await button(page, '5. Narratives').click();
+        await field(page, 'Narrative').fill(`Daybreak\n\nroute ${n}  `);
+        await button(page, '7. Profiles').click();
+        await field(page, 'History').fill(`Belongs to ${n}`);
+    }
+    const other = await page.context().newPage();
+    await other.goto(`${url}/steps/3`);
+    for (const label of ['Way (2)', 'Way']) {
+        await button(other, label).click();
+        await button(other, 'Delete character').click();
+        await button(other, 'Confirm deletion').click();
+        await saved(other);
+    }
+    await button(page, '3. Foundations').click();
+    const copy = (n) => field(page, `Temporary writing for Way (${n})`);
+    for (const n of [2, 3]) {
+        assert.equal(await copy(n).inputValue(), `Narrative: Daybreak\n\nroute ${n}  \n\nHistory: Belongs to ${n}`);
+    }
+    for (const accept of [false, true]) {
+        const message = page.waitForEvent('dialog');
+        const click = page
+            .locator('section')
+            .filter({ has: copy(2) })
+            .getByRole('button')
+            .click();
+        const dialog = await message;
+        assert.match(dialog.message(), /for Way \(2\)\?/);
+        if (accept) await dialog.accept();
+        else await dialog.dismiss();
+        await click;
+    }
+    assert.equal(await copy(2).count(), 0);
+    assert.match(await copy(3).inputValue(), /route 3/);
+    assert.equal(await field(page, 'Name').inputValue(), 'Way (1)');
+});
+
 test('missing namesakes have distinct recovery headings and discard prompts', async (t) => {
     const page = await project(t, 'Strays');
     const url = page.url();
@@ -1117,7 +1214,7 @@ test('lost character responses preserve input, never duplicate creation and allo
     await saved(page);
     await button(page, '5. Narratives').click();
     assert.equal(await field(page, 'Narrative').inputValue(), '');
-    assert.match(await field(page, 'Temporary writing for Kit').inputValue(), /Private account/);
+    assert.match(await field(page, 'Temporary writing for Kit · copy 1').inputValue(), /Private account/);
 });
 
 test('stale removal and external deletion keep a failed worksheet and its temporary writing copyable', async (t) => {

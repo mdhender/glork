@@ -132,6 +132,8 @@ func TestMalformedCharacterChanges(t *testing.T) {
 		{"id": id, "create": "true", "name": "Kai"}, {"id": id, "create": true},
 		{"id": id, "create": false, "name": "\n\t "}, {"id": id, "create": true, "name": "　"},
 		{"id": id, "create": true, "name": "\ufeff"}, {"id": id, "create": false, "name": "\u0085\ufeff "},
+		{"id": id, "create": true, "name": "\u200b"}, {"id": id, "create": false, "name": " \u200d\u2060　"},
+		{"id": id, "create": true, "name": "\ufe0f\u034f"},
 		{"id": id, "create": true, "name": "Kai", "role": nil}, {"id": id, "create": true, "name": "Kai", "arc_summary": 42},
 		{"id": id, "create": true, "name": "Kai", "profile": "temporary"}, {"id": id, "create": true, "name": "Kai", "project_id": 3},
 	} {
@@ -142,4 +144,15 @@ func TestMalformedCharacterChanges(t *testing.T) {
 	c.DeleteJSON(path+"/characters/"+id, db.Values{}).AssertInvalid("version")
 	c.Get(path).AssertProp("project.title", p.Title).AssertProp("project.version", 1).AssertPropCount("project.characters", 0)
 	c.AssertDatabaseCount("character_ids", 0)
+
+	data["character_changes"] = []db.Values{valid}
+	c.PutJSON(path, data).AssertOK()
+	data["version"], data["premise"] = 2, "Should roll back"
+	data["character_changes"] = []db.Values{
+		{"id": uuid.NewV4().String(), "create": true, "name": "Ana"},
+		{"id": id, "create": false, "name": "\u200b"},
+	}
+	c.PutJSON(path, data).AssertInvalid("character_changes.1.name")
+	c.Get(path).AssertProp("project.version", 2).AssertProp("project.premise", "").AssertProp("project.characters.0.name", "Kai")
+	c.AssertDatabaseCount("character_ids", 1)
 }

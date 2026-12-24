@@ -90,7 +90,7 @@ type newProject struct {
 
 func (f *newProject) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Title, rule.Required, rule.Max(255)),
+		rule.Field(&f.Title, rule.Required, rule.Max(255), rule.Func(visibleTitle)),
 		rule.Field(&f.CreationID, rule.UUID),
 	)
 }
@@ -143,7 +143,7 @@ type editProject struct {
 
 func (f *editProject) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Title, rule.Required, rule.Max(255)),
+		rule.Field(&f.Title, rule.Required, rule.Max(255), rule.Func(visibleTitle)),
 		rule.Field(&f.TargetWords, rule.Min(0), rule.Max(1<<53-1)),
 		rule.Field(&f.Archived, rule.Required),
 		rule.Field(&f.Progress, rule.Required, rule.Size(models.StepCount), rule.Each(rule.Required, rule.In("Not started", "In progress", "Complete", "Skipped"))),
@@ -176,8 +176,17 @@ func Update(r *web.Request) *web.Response {
 	return web.JSON(p)
 }
 
+func visibleTitle(_ context.Context, field validation.Field) error {
+	if blankName(field.String()) {
+		return field.Fail("Enter a working title.")
+	}
+	return nil
+}
+
 func blankName(name string) bool {
-	return strings.TrimFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }) == ""
+	return strings.TrimFunc(name, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
+	}) == ""
 }
 
 // Check the JSON types before Laravel can coerce form-style booleans or indexed objects.

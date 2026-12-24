@@ -93,6 +93,21 @@
         & label :is(input, textarea, select) {
             @apply mt-1.5 block w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-base font-normal leading-relaxed focus:outline-teal-700;
         }
+        & .identity-select {
+            @apply relative flex items-center justify-between gap-2 rounded-lg focus-within:outline-2 focus-within:outline-teal-700;
+        }
+        & .identity-select svg {
+            @apply shrink-0;
+        }
+        & header .identity-select {
+            @apply max-w-72 flex-1 font-semibold max-sm:order-1 max-sm:max-w-none max-sm:basis-full;
+        }
+        & label .identity-select {
+            @apply mt-1.5 border border-stone-300 bg-white px-3 py-2 text-base font-normal leading-relaxed;
+        }
+        & .identity-select select {
+            @apply absolute inset-0 m-0 size-full opacity-0;
+        }
         & textarea {
             @apply resize-y font-serif text-lg;
         }

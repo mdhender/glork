@@ -49,21 +49,34 @@ export const details = ['Scene plan', 'Objective', 'Opposition', 'Outcome', 'Dia
 export type Notes = Record<string, string>;
 export type Character = { id: string; name: string } & Record<keyof typeof worksheet, string>;
 export function blankName(name: string) {
-    return /^[\s\u0085]*$/u.test(name);
+    return !nameKey(name);
+}
+export function displayName(name: string) {
+    return name
+        .replace(/\p{White_Space}+/gu, ' ')
+        .trim()
+        .normalize();
+}
+// Ignore formatting for comparison only. Joiners can be meaningful in the displayed spelling.
+export function nameKey(name: string) {
+    return displayName(
+        name.replace(/\p{White_Space}+/gu, ' ').replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, ''),
+    );
 }
 const reservedLabels = new Set(['Unassigned', 'No viewpoint', 'Unavailable', 'Viewpoint unavailable']);
 export function characterLabels(characters: Pick<Character, 'id' | 'name'>[]) {
-    const groups = Map.groupBy(characters, (c) => c.name.replace(/[\s\u0085]+/gu, ' ').trim() || 'Name required');
+    const groups = Map.groupBy(characters, (c) => nameKey(c.name) || 'Name required');
     const labels = new Map<string, string>();
     for (const [name, group] of groups) {
         let number = 0;
         for (const c of group) {
-            let label = name;
+            const spelling = blankName(c.name) ? 'Name required' : displayName(c.name);
+            let label = spelling;
             if (group.length > 1 || reservedLabels.has(name)) {
                 // A writer can use a numbered label as a literal name.
                 do {
-                    label = `${name} (${++number})`;
-                } while (groups.has(label));
+                    label = `${spelling} (${++number})`;
+                } while (groups.has(nameKey(label)));
             }
             labels.set(c.id, label);
         }
@@ -111,7 +124,7 @@ export type Fields = ReturnType<typeof fields>;
 export function draft() {
     return {
         plot: { 4: sections.map(() => ''), 6: sections.map(() => '') } as Record<number, string[]>,
-        writing: {} as Record<string, { name: string; notes: Notes }>,
+        writing: {} as Record<string, { label: string; notes: Notes }>,
         scenes: [] as Scene[],
     };
 }

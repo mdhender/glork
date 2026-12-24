@@ -5,6 +5,7 @@ import {
     characterLabels,
     draft,
     fields,
+    nameKey,
     sections,
     steps,
     worksheet,
@@ -39,14 +40,26 @@ function confirmed(entry: Entry, saved: SavedProject, currentRead = false) {
     if (entry.saved && entry.saved.version > saved.version) return entry;
     if (!entry.draft) return { ...entry, saved };
     const writing = { ...entry.draft.writing };
-    for (const { id, name } of saved.characters) {
-        if (writing[id]) writing[id] = { ...writing[id], name };
+    const labels = characterLabels(saved.characters);
+    // Keep the worksheet's number. A later generation may reuse its label, so persist
+    // a separate copy suffix rather than renumbering drafts when one is discarded.
+    const used = new Set(Array.from(labels.values(), nameKey));
+    const original = new Set(Object.values(writing).map((work) => nameKey(work.label)));
+    for (const [id, work] of Object.entries(writing)) {
+        let label = labels.get(id) ?? work.label;
+        if (!labels.has(id) && used.has(nameKey(label))) {
+            let copy = 0;
+            do {
+                label = `${work.label} · copy ${++copy}`;
+            } while (used.has(nameKey(label)) || original.has(nameKey(label)));
+        }
+        used.add(nameKey(label));
+        writing[id] = { ...work, label };
     }
     // A fallback snapshot can predate a committed creation. Only reconcile on a fresh read.
     let scenes = entry.draft.scenes;
     if (currentRead && !entry.pending) {
-        const ids = new Set(saved.characters.map((c) => c.id));
-        scenes = scenes.map((s) => (s.pov && !ids.has(s.pov) ? { ...s, pov: '' } : s));
+        scenes = scenes.map((s) => (s.pov && !labels.has(s.pov) ? { ...s, pov: '' } : s));
     }
     return { ...entry, saved, draft: { ...entry.draft, writing, scenes } };
 }
@@ -164,7 +177,7 @@ export function recoveryText({ pending, draft, saved }: Entry) {
             parts.forEach((text, i) => add(`${steps[Number(step) - 1]} · ${sections[i]}`, text));
         }
         for (const [id, character] of Object.entries(draft.writing)) {
-            lines.push(`Temporary writing: ${labels.get(id) || character.name} (${id})`);
+            lines.push(`Temporary writing: ${labels.get(id) ?? character.label} (${id})`);
             for (const [name, value] of Object.entries(character.notes)) add(name, value);
         }
         for (const scene of draft.scenes) {
@@ -185,12 +198,10 @@ export function CharacterCopies({
     refreshing,
 }: Pick<EditorProps, 'p' | 'update'> & { refreshing: boolean }) {
     const missing = Object.entries(p.writing).filter(([id]) => !p.labels.has(id));
-    const labels = characterLabels(missing.map(([id, work]) => ({ id, name: work.name })));
     return missing.map(([id, work]) => {
-        const name = labels.get(id);
-        const title = `Temporary writing for ${name}`;
+        const title = `Temporary writing for ${work.label}`;
         function discard() {
-            if (!window.confirm(`Discard the temporary narrative and profile for ${name}?`)) return;
+            if (!window.confirm(`Discard the temporary narrative and profile for ${work.label}?`)) return;
             const writing = { ...p.writing };
             delete writing[id];
             update({ writing });
@@ -276,7 +287,7 @@ function Autosave({
                 error: e.pending === pending ? { message, uncertain } : undefined,
             }));
         }
-        if (!title.trim()) return fail('Enter a working title.');
+        if (blankName(title)) return fail('Enter a working title.');
         if (pending.characters.some((c) => blankName(c.name)))
             return fail('Enter a name for each character in Step 3.');
         if (target && (!/^\d+$/.test(target) || !Number.isSafeInteger(Number(target))))
@@ -390,14 +401,14 @@ export function useProject(project: SavedProject | null) {
             )
                 throw new Error('Unconfirmed removal');
             change(id, (e) => {
-                const writing = { ...e.draft?.writing };
+                const latest = confirmed(e, result);
+                const writing = { ...latest.draft?.writing };
                 delete writing[character];
                 const scenes = e.draft?.scenes.map((s) => (s.pov === character ? { ...s, pov: '' } : s)) ?? [];
                 return {
-                    ...e,
+                    ...latest,
                     removal: undefined,
                     refresh: undefined,
-                    saved: e.saved && e.saved.version > result.version ? e.saved : result,
                     draft: e.draft && keepDraft({ ...e.draft, writing, scenes }),
                 };
             });

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, router, useHttp } from '@inertiajs/react';
 import {
+    blankName,
+    displayName,
+    nameKey,
     statuses,
     steps,
     subjects,
@@ -10,7 +13,7 @@ import {
     type EditorProps,
 } from '../glork/project';
 import { CharacterCopies, LocalCopies, recoveryText, WorkspaceLayout, useProject } from '../glork/Workspace';
-import { Plot, Characters, Scenes, Reference, Handoff } from '../glork/Editors';
+import { Plot, Characters, Scenes, Reference, Handoff, IdentitySelect } from '../glork/Editors';
 import { CreateButton, DeleteButton } from '../glork/Dialogs';
 import '../../css/glork.css';
 
@@ -95,11 +98,11 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
     });
     const active = projects.filter((item) => !item.archived);
     const archived = projects.filter((item) => item.archived);
-    const displayTitle = (item: Summary) => item.title.trim().replace(/\s+/g, ' ');
-    const byTitle = Object.groupBy(projects, displayTitle);
+    const byTitle = Object.groupBy(projects, (item) => nameKey(item.title) || 'Title required');
     function projectLabel(item: Summary) {
-        const title = displayTitle(item);
-        return byTitle[title]!.length > 1 || / \(#\d+\)$/.test(title) ? `${title} (#${item.id})` : title;
+        const title = blankName(item.title) ? 'Title required' : displayName(item.title);
+        const key = nameKey(title);
+        return byTitle[key]!.length > 1 || / \(#\d+\)$/.test(key) ? `${title} (#${item.id})` : title;
     }
     const create = useHttp<{ title: string }, SavedProject>({ title: '' });
     const deletion = useHttp<{ version: number }>({ version: 0 });
@@ -217,28 +220,29 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                         Projects
                     </Link>
                 )}
-                {p && (
-                    <select
-                        aria-label="Current project"
-                        className="min-w-0 max-w-56 flex-1 truncate font-semibold"
-                        value={id}
-                        onChange={(e) => router.visit(`/projects/${e.target.value}`)}
-                    >
-                        {active.map((item) => (
-                            <option key={item.id} value={item.id}>
-                                {projectLabel(item)}
-                            </option>
-                        ))}
-                        {archived.length > 0 && (
-                            <optgroup label="Archived">
-                                {archived.map((item) => (
-                                    <option key={item.id} value={item.id}>
-                                        {projectLabel(item)}
-                                    </option>
-                                ))}
-                            </optgroup>
-                        )}
-                    </select>
+                {saved && (
+                    <IdentitySelect label={projectLabel(saved)}>
+                        <select
+                            aria-label="Current project"
+                            value={id}
+                            onChange={(e) => router.visit(`/projects/${e.target.value}`)}
+                        >
+                            {active.map((item) => (
+                                <option key={item.id} value={item.id}>
+                                    {projectLabel(item)}
+                                </option>
+                            ))}
+                            {archived.length > 0 && (
+                                <optgroup label="Archived">
+                                    {archived.map((item) => (
+                                        <option key={item.id} value={item.id}>
+                                            {projectLabel(item)}
+                                        </option>
+                                    ))}
+                                </optgroup>
+                            )}
+                        </select>
+                    </IdentitySelect>
                 )}
                 <span
                     role="status"
@@ -450,6 +454,7 @@ export default function Glork({ projects: listed, archived: hidden, project, ste
                                             <input
                                                 value={p.title}
                                                 required
+                                                aria-invalid={blankName(p.title)}
                                                 onChange={(e) => edit({ title: e.target.value })}
                                             />
                                         </label>

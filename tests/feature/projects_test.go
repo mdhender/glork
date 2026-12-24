@@ -15,7 +15,9 @@ func TestFirstProject(t *testing.T) {
 	c := tests.New(t)
 	c.Get("/").AssertOK().AssertInertia("Glork").
 		AssertPropCount("projects", 0).AssertPropCount("archived", 0).AssertProp("project", nil)
-	c.PostJSON("/projects", map[string]string{"title": "   "}).AssertInvalid("title")
+	for _, title := range []string{"   ", "\ufeff", "\u200b", "\u0085\u2060\u200d　"} {
+		c.PostJSON("/projects", map[string]string{"title": title}).AssertInvalid("title")
+	}
 	c.AssertDatabaseCount("projects", 0)
 	type created struct {
 		ID int64 `json:"id"`
@@ -137,6 +139,9 @@ func TestInvalidProjectEdits(t *testing.T) {
 	path := fmt.Sprintf("/projects/%d", p.ID)
 	for _, value := range []any{-1, 1.5, "many"} {
 		c.PutJSON(path, map[string]any{"title": "Changed", "progress": p.Progress.V, "version": 1, "archived": false, "target_words": value}).AssertInvalid("target_words")
+	}
+	for _, title := range []string{"\ufeff", "\u200b", "\u0085\u2060\u200d　"} {
+		c.PutJSON(path, db.Values{"title": title, "progress": p.Progress.V, "version": 1, "archived": false}).AssertInvalid("title")
 	}
 	c.PutJSON(path, map[string]any{"title": " ", "progress": p.Progress.V[:9], "version": 1, "archived": false}).AssertInvalid("title", "progress")
 	p.Progress.V[3] = "Maybe"

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { CreateButton, DeleteButton } from './Dialogs';
 import {
     sections,
@@ -16,6 +16,19 @@ import {
     type Scene,
     type EditorProps,
 } from './project';
+
+// Native selects keep keyboard and mobile picker behavior, but their closed text cannot wrap.
+export function IdentitySelect({ label, children }: { label: string; children: ReactNode }) {
+    return (
+        <span className="identity-select">
+            <span aria-hidden="true">{label}</span>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+                <path d="M3 5l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            </svg>
+            {children}
+        </span>
+    );
+}
 
 function wordCount(text: string) {
     const count = text.match(/\S+/g)?.length ?? 0;
@@ -192,7 +205,7 @@ export function Characters({
                             change={(notes) => {
                                 const writing = { ...p.writing };
                                 if (Object.values(notes).some(Boolean))
-                                    writing[character.id] = { name: character.name, notes };
+                                    writing[character.id] = { label: p.labels.get(character.id)!, notes };
                                 else delete writing[character.id];
                                 update({ writing });
                             }}
@@ -344,7 +357,7 @@ export function Scenes({ p, step, current, select, update, go }: SceneProps) {
                                 <input autoFocus value={s.title} onChange={(e) => edit(s, { title: e.target.value })} />
                             </label>
                             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                                <label>
+                                <label className="max-sm:col-span-2">
                                     Position
                                     <select value={i + 1} onChange={(e) => move(i, Number(e.target.value) - 1)}>
                                         {scenes.map((item, pos) => (
@@ -354,21 +367,25 @@ export function Scenes({ p, step, current, select, update, go }: SceneProps) {
                                         ))}
                                     </select>
                                 </label>
-                                <label>
+                                <label className="max-sm:col-span-2">
                                     Viewpoint
-                                    <select value={s.pov} onChange={(e) => edit(s, { pov: e.target.value })}>
-                                        <option value="">Unassigned</option>
-                                        {s.pov && !p.labels.has(s.pov) && (
-                                            <option disabled value={s.pov}>
-                                                Unavailable
-                                            </option>
-                                        )}
-                                        {p.characters.map((c) => (
-                                            <option key={c.id} value={c.id}>
-                                                {p.labels.get(c.id)}
-                                            </option>
-                                        ))}
-                                    </select>
+                                    <IdentitySelect
+                                        label={s.pov ? (p.labels.get(s.pov) ?? 'Unavailable') : 'Unassigned'}
+                                    >
+                                        <select value={s.pov} onChange={(e) => edit(s, { pov: e.target.value })}>
+                                            <option value="">Unassigned</option>
+                                            {s.pov && !p.labels.has(s.pov) && (
+                                                <option disabled value={s.pov}>
+                                                    Unavailable
+                                                </option>
+                                            )}
+                                            {p.characters.map((c) => (
+                                                <option key={c.id} value={c.id}>
+                                                    {p.labels.get(c.id)}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </IdentitySelect>
                                 </label>
                                 <label>
                                     Chapter
